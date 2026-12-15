@@ -41,7 +41,10 @@ impl Default for Activity {
             event_id: EVENT.into(),
             event_name: "离线演练".into(),
             target_farm_stage: STAGES[1].into(),
-            stages: STAGES.into_iter().map(|s| (s.into(), Stage::default())).collect(),
+            stages: STAGES
+                .into_iter()
+                .map(|s| (s.into(), Stage::default()))
+                .collect(),
             daily_config_switched: false,
             last_updated: 0,
         }
@@ -50,7 +53,9 @@ impl Default for Activity {
 
 impl Activity {
     pub fn next_stage(&self) -> Option<&'static str> {
-        STAGES.into_iter().find(|&s| self.stages[s].status != Status::Cleared3star)
+        STAGES
+            .into_iter()
+            .find(|&s| self.stages[s].status != Status::Cleared3star)
     }
 
     pub fn complete(&self) -> bool {
@@ -58,17 +63,25 @@ impl Activity {
     }
 
     pub fn valid(&self) -> bool {
-        if self.event_id != EVENT || self.target_farm_stage != STAGES[1] || self.stages.len()!=STAGES.len() {
+        if self.event_id != EVENT
+            || self.target_farm_stage != STAGES[1]
+            || self.stages.len() != STAGES.len()
+        {
             return false;
         }
         let mut unlocked = true;
         for code in STAGES {
-            let Some(s) = self.stages.get(code) else { return false };
-            if (!unlocked && s.status != Status::Pending) || s.attempts != s.tried_copilots.len()
+            let Some(s) = self.stages.get(code) else {
+                return false;
+            };
+            if (!unlocked && s.status != Status::Pending)
+                || s.attempts != s.tried_copilots.len()
                 || s.attempts > MAX_ATTEMPTS
-                || s.tried_copilots.iter().enumerate().any(|(i,id)| {
-                    !candidate_ids(code).contains(&id.as_str()) || s.tried_copilots[..i].contains(id)
-                }) {
+                || s.tried_copilots.iter().enumerate().any(|(i, id)| {
+                    !candidate_ids(code).contains(&id.as_str())
+                        || s.tried_copilots[..i].contains(id)
+                })
+            {
                 return false;
             }
             match s.status {
