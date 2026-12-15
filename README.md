@@ -2,9 +2,9 @@
 
 [![Rust CI](https://github.com/IceChestnut/maa-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/IceChestnut/maa-harness/actions/workflows/ci.yml)
 
-以《明日方舟》日常和活动任务为场景，用 Rust 实现可独立运行的 Agent Harness。计划自行实现工具调用循环、调度、状态恢复和安全检查，通过 MaaCore 执行游戏操作，并在 TUI 中查看执行过程。
+以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-**当前阶段为构建验证。** 可执行程序支持 `--help` 和 `--version`。TUI、模型调用和游戏操作尚未接入。
+**M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
 ## 直接下载
 
@@ -18,8 +18,54 @@
 
 同一构建的 `SHA256SUMS` 文件列出三个压缩包的校验值。解压后，在对应目录运行 `./maa-harness --version`（macOS）或 `.\maa-harness.exe --version`（Windows PowerShell）。这些是未签名的开发构建，不包含 MaaCore 或个人配置。
 
+## 观察一次决策
+
+在解压目录的交互式终端运行 `./maa-harness tui`。PowerShell 也可以用 `.\maa-harness.exe tui`。建议终端至少 74 列、22 行。
+
+按空格暂停，按 `N` 单步执行，按上下箭头查看某次请求和工具结果。左侧进度始终显示当前状态。按 `R` 重演，按 `Q` 退出。界面使用独立的内存数据，切换场景不会修改命令行存档。
+
+| 按键 | 场景 | 可以观察到什么 |
+| --- | --- | --- |
+| `1` | 换作业 | 第 3 步两星。第 4 步排除 10001，第 5 步用 10002 拿到三星。两关完成后模拟切换至 EV-2 |
+| `2` | 理智不足 | 立即暂停，尝试次数保持不变 |
+| `3` | 连续失败 | 同一关用完三份作业后锁定，模拟通知并终止 |
+
+## 保存进度与轨迹
+
+以下命令在可写目录下运行。首次运行选用新的数据目录，之后沿用同一目录即可续跑。
+
+```sh
+./maa-harness run --dry-run
+./maa-harness run --dry-run --scenario no-sanity --data-dir ./state/pause --json
+./maa-harness run --dry-run --data-dir ./state/pause --json
+./maa-harness run --dry-run --scenario defeat --data-dir ./state/defeat
+```
+
+- `--dry-run` 是必需参数，允许省略 `run`。默认场景为 `retry`。只加 `--json` 会改变输出格式，仍需指定 `--dry-run`。
+- 数据目录默认是当前工作目录。进度写入 `state/activity_state.json`，每次运行的工具调用写入 `logs/traces/<run_id>.jsonl`，时间戳为 Unix 毫秒。同一目录只允许一个写入者。
+- 已完成的存档再次执行为 0 步。因连续失败锁定的关卡不会在重启后自动重试。若要从头演练，请指定新的 `--data-dir`。
+- 退出码 `0` 表示完成，`1` 表示运行错误，`2` 表示参数错误，`3` 表示暂停或终止。理智不足的示例会先返回 `3`，下一条命令演示恢复。
+
+## 可选的模型决策
+
+仅在命令行显式加上 `--llm` 时才会调用配置的 OpenAI 兼容服务，可能产生费用。请通过进程环境设置 `MAA_LLM_BASE_URL`（例如 `http://127.0.0.1:11434/v1`）、`MAA_LLM_MODEL` 和可选的 `MAA_LLM_API_KEY`。非回环地址需要 HTTPS。模型须支持 Chat Completions、工具调用及严格 JSON Schema。
+
+```sh
+./maa-harness run --dry-run --llm --data-dir ./state/model
+```
+
+程序将演练状态、工具定义、本次会话的调用与裁剪后的结果发给模型。每轮只接受一个工具调用，最多 15 轮，超限后由程序追加一次停机通知。模型只能提议操作。即使模型声称已经通关，也不能据此修改状态。
+
+## 阅读源码
+
+1. 从 [Session::advance](src/agent.rs) 开始，观察离线策略和模型策略怎样共享执行循环。
+2. 对照 [工具定义和消息构造](src/llm.rs) 与 [参数检查和模拟执行](src/tools.rs)，查找允许碎石的提议在哪一步被拒绝。
+3. 查看 [存档校验](src/activity.rs)、[文件锁和原子替换](src/store.rs) 以及[重启测试](tests/agent.rs)，理解为什么失败过的作业不会被重复使用。
+4. [TUI](src/tui.rs) 每次计时或单步调用一次相同的循环。[HTTP 测试](tests/llm.rs) 用回环服务验证拦截信息会回到模型，不需要真实密钥。
+
 ## 构建与发布
 
+- 在 `dev/**` 分支推送开发提交会触发 [Rust development](.github/workflows/prepare.yml)。托管机解析依赖、运行 rustfmt，并提供保留 3 天的 `formatted-source` 产物。未安装 Rust 时，下载对应提交的产物，比对源码后把格式调整及 `Cargo.lock` 一起提交。工作流只读仓库，不会自行推送代码。
 - 提交到 `main` 或提交拉取请求后，GitHub 托管机执行格式检查、Clippy、测试和依赖审计。Windows 和 Intel Mac 会运行原生测试。为缩短排队时间，日常构建在 Intel Mac 交叉编译 Apple Silicon 程序及测试，并用 `lipo` 校验架构。
 - 如需在 Apple Silicon 上实际运行测试，请在 Actions 的 **Rust CI** 页面选择 **Run workflow**。手动运行和版本标签都使用三种原生运行器。
 - 推送与 `Cargo.toml` 版本一致的 `vX.Y.Z` 标签，会在全部检查通过后创建包含三个安装包和 `SHA256SUMS` 的 GitHub Release 草稿，由维护者检查后发布。
