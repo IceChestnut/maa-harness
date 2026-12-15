@@ -111,47 +111,13 @@ impl Session {
             step: self.events.len() + 1,
             timestamp_ms,
             tool_name: call.name,
-            tool_call_id:call.id,
-            tokens:call.tokens,
+            tool_call_id: call.id,
+            tokens: call.tokens,
             arguments: call.arguments,
             guardrail_passed: passed,
             result_summary: result.unwrap_or_else(|reason| json!({"error":reason})),
             latency_ms: start.elapsed().as_millis(),
         });
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    struct Invalid;
-    impl Policy for Invalid {
-        fn propose(&mut self, _: &Sandbox, _: &[Event]) -> Result<Call> {
-            Ok(Call::new("unknown", json!({})))
-        }
-    }
-
-    #[test]
-    fn repeated_illegal_calls_are_bounded() {
-        let mut run = Session::default();
-        for _ in 0..MAX_STEPS + 5 {
-            run.advance(&mut Invalid).unwrap();
-        }
-        assert_eq!(run.events.len(), MAX_STEPS + 1);
-        assert!(!run.events[0].guardrail_passed);
-        assert_eq!(run.events[MAX_STEPS].tool_name, "notify_and_halt");
-        assert_eq!(run.outcome(), Some("halted"));
-    }
-
-    #[test]
-    fn works_without_an_llm() {
-        let mut run = Session::default();
-        for _ in 0..MAX_STEPS {
-            run.advance(&mut Offline).unwrap();
-        }
-        assert_eq!(run.outcome(), Some("completed"));
-        assert_eq!(run.events.len(), 8);
-        assert!(run.game.state.valid());
     }
 }

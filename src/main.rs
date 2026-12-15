@@ -85,8 +85,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm:bool) -> Result<ExitCode> {
-    let mut policy:Box<dyn Policy>=if llm {Box::new(ChatClient::from_env()?)} else {Box::new(Offline)};
+fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool) -> Result<ExitCode> {
+    let mut policy: Box<dyn Policy> = if llm {
+        Box::new(ChatClient::from_env()?)
+    } else {
+        Box::new(Offline)
+    };
     let (mut store, state) = Store::open(&dir)?;
     let mut session = Session::default();
     session.game.state = state;

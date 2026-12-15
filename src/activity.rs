@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 pub const STAGES: [&str; 2] = ["EV-1", "EV-2"];
 pub const MAX_ATTEMPTS: usize = 3;
 pub const EVENT: &str = "mock_activity_v1";
+const EVENT_NAME: &str = "离线演练";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,7 +40,7 @@ impl Default for Activity {
     fn default() -> Self {
         Self {
             event_id: EVENT.into(),
-            event_name: "离线演练".into(),
+            event_name: EVENT_NAME.into(),
             target_farm_stage: STAGES[1].into(),
             stages: STAGES
                 .into_iter()
@@ -64,6 +65,7 @@ impl Activity {
 
     pub fn valid(&self) -> bool {
         if self.event_id != EVENT
+            || self.event_name != EVENT_NAME
             || self.target_farm_stage != STAGES[1]
             || self.stages.len() != STAGES.len()
         {

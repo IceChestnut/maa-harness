@@ -1,8 +1,9 @@
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use maa_harness::{
     Result,
-    activity::Status,
-    agent::{Offline, Session},
+    activity::{MAX_ATTEMPTS, Status},
+    agent::{Event as Step, Offline, Session},
+    tools::Scenario,
 };
 use ratatui::{
     Frame,
@@ -40,7 +41,16 @@ impl Screen {
     fn key(&mut self, code: KeyCode) -> Result<bool> {
         match code {
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
-            KeyCode::Char('r') => *self = Self::default(),
+            KeyCode::Char(key @ ('1' | '2' | '3' | 'r')) => {
+                let scenario = match key {
+                    '1' => Scenario::Retry,
+                    '2' => Scenario::NoSanity,
+                    '3' => Scenario::Defeat,
+                    _ => self.session.game.scenario,
+                };
+                *self = Self::default();
+                self.session.game.scenario = scenario;
+            }
             KeyCode::Char(' ') => self.paused = !self.paused,
             KeyCode::Char('n') => {
                 self.paused = true;
@@ -74,6 +84,11 @@ impl Screen {
         let [progress, timeline] = Layout::vertical([Length(6), Min(1)]).areas(left);
         let game = &self.session.game;
         let events = &self.session.events;
+        let scenario = match game.scenario {
+            Scenario::Retry => "换作业",
+            Scenario::NoSanity => "理智不足",
+            Scenario::Defeat => "连续失败",
+        };
         let mode = match self.session.outcome() {
             Some("completed") => "演练完成",
             Some(_) => "已停止",
@@ -84,7 +99,7 @@ impl Screen {
             Line::from(vec![
                 " MAA HARNESS  ".bold().fg(MINT),
                 "DRY RUN   /   ".fg(DIM),
-                "离线演练   ".bold(),
+                format!("{scenario}   ").bold(),
                 format!("{mode}   ·   {} 步", events.len()).fg(GOLD),
             ]),
             top,
@@ -99,12 +114,12 @@ impl Screen {
             };
             rows.push(Line::from(vec![
                 format!("  {name}   ").bold(),
-                label.fg(if label == "三星" { MINT } else { GOLD }),
-                format!("     尝试 {}/3", stage.attempts).fg(DIM),
+                label.fg(if stage.status == Status::Cleared3star { MINT } else { GOLD }),
+                format!("     尝试 {}/{MAX_ATTEMPTS}", stage.attempts).fg(DIM),
             ]));
         }
         let farm = if game.state.daily_config_switched {
-            "EV-2"
+            game.state.target_farm_stage.as_str()
         } else {
             "1-7"
         };
@@ -126,22 +141,14 @@ impl Screen {
         let mut details = vec![];
         if let Some(e) = events.get(self.selected) {
             details.push(Line::from(format!(" {:02} · {}", e.step, e.tool_name)).bold());
-            details.push(Line::from(if e.guardrail_passed {
-                " 检查通过".fg(MINT)
-            } else {
-                " 已拦截".red()
-            }));
+            let (note, color) = explain(e);
+            details.push(Line::from(note).fg(color));
             details.push(Line::from(" "));
             details.push(Line::from(" 请求参数").fg(DIM));
             details.push(Line::from(e.arguments.to_string()));
             details.push(Line::from(" "));
             details.push(Line::from(" 工具结果").fg(DIM));
-            let value = e.result_summary.to_string();
-            details.push(Line::from(if value.contains("failed_") {
-                value.fg(GOLD)
-            } else {
-                value.fg(MINT)
-            }));
+            details.push(Line::from(e.result_summary.to_string()).fg(color));
         } else {
             details.push(Line::from("正在准备活动数据…"));
         }
@@ -152,9 +159,27 @@ impl Screen {
             right,
         );
         f.render_widget(
-            Paragraph::new("\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
+            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
             keys,
         );
+    }
+}
+
+fn explain(step: &Step) -> (&'static str, Color) {
+    if !step.guardrail_passed {
+        return ("已拦截 · 未执行", Color::Red)
+    }
+    match step.tool_name.as_str() {
+        "detect_active_event" => ("读取活动与目标关卡", MINT),
+        "fetch_copilots" => ("筛选候选作业，排除已尝试的编号", MINT),
+        "run_maa_copilot" => match step.result_summary["outcome"].as_str() {
+            Some("cleared_3star") => ("三星通过 · 解锁下一步", MINT),
+            Some("no_sanity") => ("理智不足 · 暂停且不计尝试次数", GOLD),
+            Some("failed_2star") => ("两星未达标 · 换一份作业", GOLD),
+            _ => ("作战失败 · 检查重试上限", GOLD),
+        },
+        "notify_and_halt" => ("达到重试上限 · 模拟通知并停止", GOLD),
+        _ => ("已验证目标三星 · 仅模拟切换", MINT),
     }
 }
 
@@ -204,6 +229,18 @@ pub fn show() -> Result<()> {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn scenarios_do_not_share_progress() {
+        let mut s = Screen::default();
+        for (key, reason) in [('2', "no_sanity"), ('3', "halted"), ('1', "completed")] {
+            s.key(KeyCode::Char(key)).unwrap();
+            for _ in 0..8 {
+                s.tick().unwrap();
+            }
+            assert_eq!(s.session.outcome(), Some(reason));
+        }
+    }
 
     #[test]
     fn step_inspect_and_restart() {
