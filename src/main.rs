@@ -6,6 +6,7 @@ use maa_harness::{
     copilot::{self, Evidence},
     llm::ChatClient,
     store::Store,
+    switch::Check,
     tools::Scenario,
     worker,
 };
@@ -16,7 +17,8 @@ const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
   maa-harness verify-copilot <FILE>
   maa-harness worker-check <normal|missing-stars|missing-library|load-error|timeout|crash|wrong-id|malformed>
-  maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--data-dir DIR] [--json] [--llm]
+  maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--switch-check normal|rollback]
+                            [--data-dir DIR] [--json] [--llm]
   maa-harness --help | --version
 
 模拟两关活动，进度保存在数据目录下。不会连接游戏或修改 MAA 配置。
@@ -39,13 +41,21 @@ fn dispatch() -> Result<ExitCode> {
         }
         Some("worker-check") => {
             args.next();
-            let Some(case) = args.next().and_then(|s|serde_json::from_value(json!(s)).ok()).filter(|_|args.next().is_none()) else {
+            let Some(case) = args
+                .next()
+                .and_then(|s| serde_json::from_value(json!(s)).ok())
+                .filter(|_| args.next().is_none())
+            else {
                 eprintln!("{HELP}");
                 return Ok(ExitCode::from(2));
             };
-            let report=worker::check(case)?;
-            println!("{}",json!(report));
-            return Ok(if report.verification.evidence==Evidence::Candidate {ExitCode::SUCCESS} else {ExitCode::from(3)});
+            let report = worker::check(case)?;
+            println!("{}", json!(report));
+            return Ok(if report.verification.evidence == Evidence::Candidate {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            });
         }
         Some("verify-copilot") => {
             args.next();
@@ -54,9 +64,13 @@ fn dispatch() -> Result<ExitCode> {
                 return Ok(ExitCode::from(2));
             }
             let path = PathBuf::from(args.next().unwrap());
-            let report=copilot::verify(&path)?;
-            println!("{}",json!(report));
-            return Ok(if report.evidence==Evidence::Candidate {ExitCode::SUCCESS} else {ExitCode::from(3)});
+            let report = copilot::verify(&path)?;
+            println!("{}", json!(report));
+            return Ok(if report.evidence == Evidence::Candidate {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            });
         }
         Some("tui") if single => {
             tui::show()?;
@@ -80,6 +94,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut as_json = false;
     let mut dir = PathBuf::from(".");
     let mut scenario = Scenario::Retry;
+    let mut switch_check=None;
     let err = || {
         eprintln!("{HELP}");
         Ok(ExitCode::from(2))
@@ -89,6 +104,11 @@ fn dispatch() -> Result<ExitCode> {
             "--dry-run" => dry_run = true,
             "--llm" => llm = true,
             "--json" => as_json = true,
+            "--switch-check"=>switch_check=Some(match args.next().as_deref(){
+                Some("normal")=>Check::Normal,
+                Some("rollback")=>Check::Rollback,
+                _=>return err(),
+            }),
             "--scenario" => {
                 scenario = match args.next().as_deref() {
                     Some("retry") => Scenario::Retry,
@@ -107,10 +127,10 @@ fn dispatch() -> Result<ExitCode> {
     if !dry_run {
         return err();
     }
-    run(dir, scenario, as_json, llm)
+    run(dir, scenario, as_json, llm, switch_check)
 }
 
-fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool) -> Result<ExitCode> {
+fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool,switch_check:Option<Check>) -> Result<ExitCode> {
     let mut policy: Box<dyn Policy> = if llm {
         Box::new(ChatClient::from_env()?)
     } else {
@@ -120,6 +140,7 @@ fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool) -> Result<Exi
     let mut session = Session::default();
     session.game.state = state;
     session.game.scenario = scenario;
+    session.game.switch_check=switch_check;
     while session.outcome().is_none() {
         session.advance(policy.as_mut())?;
         let event = session.events.last().unwrap();
@@ -133,11 +154,12 @@ fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool) -> Result<Exi
     }
     let outcome = session.outcome().unwrap();
     if as_json {
-        println!(
-            "{}",
-            json!({"mode":"dry-run","run_id":store.run_id,"outcome":outcome,
-            "trace":store.trace_path,"state":session.game.state,"steps":session.events.len()})
-        );
+        let mut summary=json!({"mode":"dry-run","run_id":store.run_id,"outcome":outcome,
+            "trace":store.trace_path,"state":session.game.state,"steps":session.events.len()});
+        if switch_check.is_some(){
+            summary["switch_check"]=json!(session.events.last().and_then(|event|event.result_summary.get("switch_check")));
+        }
+        println!("{summary}");
     } else {
         println!(
             "演练结束 · {outcome} · {} 步 · {}",

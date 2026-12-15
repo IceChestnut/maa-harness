@@ -1,4 +1,5 @@
 use crate::activity::{Activity, MAX_ATTEMPTS, STAGES, Status, candidate_ids};
+use crate::switch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -63,6 +64,7 @@ enum Action {
 pub struct Sandbox {
     pub state: Activity,
     pub scenario: Scenario,
+    pub switch_check: Option<switch::Check>,
     pub detected: bool,
     pub candidates: Vec<&'static str>,
     pub stop: Option<&'static str>,
@@ -158,8 +160,27 @@ impl Sandbox {
                 {
                     return Err("target must match the verified three-star farming stage");
                 }
-                self.state.daily_config_switched = true;
-                Ok(json!({"success":true, "stage":target_stage, "simulated":true}))
+                let mut result=json!({"stage":target_stage,"simulated":true});
+                if let Some(mode)=self.switch_check {
+                    let success=match switch::rehearse(&self.state,mode) {
+                        Ok(receipt)=>{
+                            result["switch_check"]=json!(receipt);
+                            receipt.readback_verified
+                        }
+                        Err(_)=>{
+                            result["switch_check"]=json!({"error":"transaction_failed"});
+                            false
+                        }
+                    };
+                    if !success {
+                        self.stop=Some("switch_failed");
+                        result["success"]=json!(false);
+                        return Ok(result);
+                    }
+                }
+                self.state.daily_config_switched=true;
+                result["success"]=json!(true);
+                Ok(result)
             }
             Action::NotifyAndHalt { level, message } => {
                 if !matches!(level.as_str(), "info" | "warning" | "error")

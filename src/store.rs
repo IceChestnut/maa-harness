@@ -7,6 +7,15 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut pending = NamedTempFile::new_in(dir)?;
+    pending.write_all(bytes)?;
+    pending.as_file().sync_all()?;
+    pending.persist(path)?;
+    Ok(())
+}
+
 pub struct Store {
     root: PathBuf,
     _lock: File,
@@ -58,10 +67,7 @@ impl Store {
         line["type"] = json!("tool_call");
         writeln!(self.trace, "{line}")?;
         if event.guardrail_passed {
-            let mut pending = NamedTempFile::new_in(&self.root)?;
-            serde_json::to_writer_pretty(&mut pending, state)?;
-            pending.as_file().sync_all()?;
-            pending.persist(self.root.join("activity_state.json"))?;
+            atomic_write(&self.root.join("activity_state.json"), &serde_json::to_vec_pretty(state)?)?;
         }
         Ok(())
     }

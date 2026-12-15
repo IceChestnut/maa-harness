@@ -56,7 +56,11 @@ pub struct Report {
 
 impl Report {
     pub(crate) fn unconfirmed(reason: &'static str) -> Self {
-        Self { evidence: Evidence::Unconfirmed, reason, event_number: None }
+        Self {
+            evidence: Evidence::Unconfirmed,
+            reason,
+            event_number: None,
+        }
     }
 }
 
