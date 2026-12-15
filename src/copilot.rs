@@ -54,6 +54,12 @@ pub struct Report {
     event_number: Option<usize>,
 }
 
+impl Report {
+    pub(crate) fn unconfirmed(reason: &'static str) -> Self {
+        Self { evidence: Evidence::Unconfirmed, reason, event_number: None }
+    }
+}
+
 #[derive(Serialize, PartialEq)]
 pub enum Evidence {
     #[serde(rename = "candidate_3star")]
@@ -76,10 +82,14 @@ pub fn verify(path: &Path) -> Result<Report> {
     File::open(path)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut buf)?;
+    verify_bytes(&buf)
+}
+
+pub(crate) fn verify_bytes(buf: &[u8]) -> Result<Report> {
     if buf.len() as u64 > MAX_BYTES {
         return Err("回放文件超过 8 MiB".into());
     }
-    let record: Recording = serde_json::from_slice(&buf)?;
+    let record: Recording = serde_json::from_slice(buf)?;
     let expected = &record.expected;
     if expected.task_id == 0
         || [
@@ -173,10 +183,6 @@ fn inspect(record: Recording) -> Report {
             event_number: None,
         }
     } else {
-        Report {
-            evidence: Evidence::Unconfirmed,
-            reason: "incomplete_sequence",
-            event_number: None,
-        }
+        Report::unconfirmed("incomplete_sequence")
     }
 }

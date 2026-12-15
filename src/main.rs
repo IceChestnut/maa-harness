@@ -7,6 +7,7 @@ use maa_harness::{
     llm::ChatClient,
     store::Store,
     tools::Scenario,
+    worker,
 };
 use serde_json::json;
 use std::{path::PathBuf, process::ExitCode};
@@ -14,6 +15,7 @@ use std::{path::PathBuf, process::ExitCode};
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
   maa-harness verify-copilot <FILE>
+  maa-harness worker-check <normal|missing-stars|missing-library|load-error|timeout|crash|wrong-id|malformed>
   maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--data-dir DIR] [--json] [--llm]
   maa-harness --help | --version
 
@@ -21,47 +23,52 @@ const HELP: &str = "MAA Harness · 离线演练
 仅 --llm 会向 MAA_LLM_BASE_URL 发送演练上下文，可能产生模型费用。";
 
 fn main() -> ExitCode {
+    dispatch().unwrap_or_else(|error| {
+        eprintln!("maa-harness: {error}");
+        ExitCode::FAILURE
+    })
+}
+
+fn dispatch() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
+        Some("__mock-worker") if single => {
+            worker::mock_child()?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("worker-check") => {
+            args.next();
+            let Some(case) = args.next().and_then(|s|serde_json::from_value(json!(s)).ok()).filter(|_|args.next().is_none()) else {
+                eprintln!("{HELP}");
+                return Ok(ExitCode::from(2));
+            };
+            let report=worker::check(case)?;
+            println!("{}",json!(report));
+            return Ok(if report.verification.evidence==Evidence::Candidate {ExitCode::SUCCESS} else {ExitCode::from(3)});
+        }
         Some("verify-copilot") => {
             args.next();
             if args.len() != 1 {
                 eprintln!("Usage: maa-harness verify-copilot <FILE>");
-                return ExitCode::from(2);
+                return Ok(ExitCode::from(2));
             }
             let path = PathBuf::from(args.next().unwrap());
-            return match copilot::verify(&path) {
-                Ok(report) => {
-                    println!("{}", json!(report));
-                    if report.evidence == Evidence::Candidate {
-                        ExitCode::SUCCESS
-                    } else {
-                        ExitCode::from(3)
-                    }
-                }
-                Err(error) => {
-                    eprintln!("verify-copilot: {error}");
-                    ExitCode::FAILURE
-                }
-            };
+            let report=copilot::verify(&path)?;
+            println!("{}",json!(report));
+            return Ok(if report.evidence==Evidence::Candidate {ExitCode::SUCCESS} else {ExitCode::from(3)});
         }
         Some("tui") if single => {
-            return match tui::show() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("maa-harness: {error}");
-                    ExitCode::FAILURE
-                }
-            };
+            tui::show()?;
+            return Ok(ExitCode::SUCCESS);
         }
         None | Some("-h" | "--help") => {
             println!("{HELP}");
-            return ExitCode::SUCCESS;
+            return Ok(ExitCode::SUCCESS);
         }
         Some("-V" | "--version") => {
             println!("maa-harness {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
+            return Ok(ExitCode::SUCCESS);
         }
         Some("run") => {
             args.next();
@@ -75,7 +82,7 @@ fn main() -> ExitCode {
     let mut scenario = Scenario::Retry;
     let err = || {
         eprintln!("{HELP}");
-        ExitCode::from(2)
+        Ok(ExitCode::from(2))
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -100,13 +107,7 @@ fn main() -> ExitCode {
     if !dry_run {
         return err();
     }
-    match run(dir, scenario, as_json, llm) {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("maa-harness: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    run(dir, scenario, as_json, llm)
 }
 
 fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool) -> Result<ExitCode> {
