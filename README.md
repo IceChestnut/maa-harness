@@ -4,6 +4,8 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 计划](docs/specs/m2-maacore.md)
+
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
 ## 直接下载
