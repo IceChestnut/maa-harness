@@ -16,7 +16,7 @@
 | macOS · Intel | `maa-harness-macos-x64.tar.gz` |
 | Windows · x64 | `maa-harness-windows-x64.zip` |
 
-解压后，在对应目录运行 `./maa-harness --version`（macOS）或 `.\maa-harness.exe --version`（Windows PowerShell）。这些是未签名的开发构建，不包含 MaaCore 或个人配置。
+同一构建的 `SHA256SUMS` 文件列出三个压缩包的校验值。解压后，在对应目录运行 `./maa-harness --version`（macOS）或 `.\maa-harness.exe --version`（Windows PowerShell）。这些是未签名的开发构建，不包含 MaaCore 或个人配置。
 
 ## 构建与发布
 
