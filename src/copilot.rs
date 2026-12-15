@@ -1,0 +1,182 @@
+//! Offline evidence only. A candidate never grants permission to change game state.
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use std::{fs::File, io::Read, path::Path};
+
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const LOAD: &str = "CopilotListLoadTaskFileSuccess";
+const STARS: &str = "StageDrops-Stars-3";
+
+#[derive(Deserialize)]
+struct Recording {
+    expected: Expected,
+    events: Vec<Event>,
+}
+
+#[derive(Deserialize)]
+struct Expected {
+    instance_id: String,
+    task_id: u32,
+    stage_name: String,
+    file_name: String,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    instance_id: String,
+    kind: String,
+    payload: Payload,
+}
+
+#[derive(Deserialize)]
+struct Payload {
+    taskid: u32,
+    taskchain: String,
+    subtask: Option<String>,
+    what: Option<String>,
+    #[serde(default)]
+    details: Details,
+}
+
+#[derive(Default, Deserialize)]
+struct Details {
+    task: Option<String>,
+    stage_name: Option<String>,
+    file_name: Option<String>,
+    stars: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub evidence: Evidence,
+    reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_number: Option<usize>,
+}
+
+#[derive(Serialize, PartialEq)]
+pub enum Evidence {
+    #[serde(rename = "candidate_3star")]
+    Candidate,
+    #[serde(rename = "unconfirmed")]
+    Unconfirmed,
+}
+
+#[derive(PartialEq)]
+enum Phase {
+    Waiting,
+    Started,
+    Loaded,
+    Stars,
+    Ended,
+}
+
+pub fn verify(path: &Path) -> Result<Report> {
+    let mut buf = Vec::new();
+    File::open(path)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_BYTES {
+        return Err("回放文件超过 8 MiB".into());
+    }
+    let record: Recording = serde_json::from_slice(&buf)?;
+    let expected = &record.expected;
+    if expected.task_id == 0
+        || [
+            &expected.instance_id,
+            &expected.stage_name,
+            &expected.file_name,
+        ]
+        .iter()
+        .any(|s| s.trim().is_empty())
+    {
+        return Err("预期实例、任务、关卡和作业标识必须有效".into());
+    }
+    for e in &record.events {
+        let p = &e.payload;
+        if e.instance_id.trim().is_empty()
+            || p.taskid == 0
+            || p.taskchain.trim().is_empty()
+            || e.kind.trim().is_empty()
+        {
+            return Err("回调缺少有效的身份或事件类型".into());
+        }
+    }
+    Ok(inspect(record))
+}
+
+fn inspect(record: Recording) -> Report {
+    let expected = record.expected;
+    let mut phase = Phase::Waiting;
+    for (index, event) in record.events.iter().enumerate() {
+        let reject = |reason| Report {
+            evidence: Evidence::Unconfirmed,
+            reason,
+            event_number: Some(index + 1),
+        };
+        let p = &event.payload;
+        if phase == Phase::Ended {
+            return reject("trailing_event");
+        }
+        if event.instance_id != expected.instance_id
+            || p.taskid != expected.task_id
+            || p.taskchain != "Copilot"
+        {
+            return reject("identity_mismatch");
+        }
+        let task = p.details.task.as_deref().unwrap_or_default();
+        if (task.starts_with("StageDrops-Stars-") && task != STARS)
+            || task == "FightMissionFailed"
+            || p.details.stars.is_some_and(|n| n != 3)
+        {
+            return reject("conflicting_result");
+        }
+
+        match event.kind.as_str() {
+            "TaskChainStart" if phase == Phase::Waiting => phase = Phase::Started,
+            "TaskChainError" | "TaskChainStopped" | "SubTaskError" | "SubTaskStopped" => {
+                return reject("interrupted");
+            }
+            _ if phase == Phase::Waiting => return reject("missing_start"),
+            "SubTaskExtraInfo" if p.what.as_deref() == Some(LOAD) => {
+                if phase != Phase::Started {
+                    return reject("unexpected_load");
+                }
+                if p.details.stage_name.as_ref() != Some(&expected.stage_name)
+                    || p.details.file_name.as_ref() != Some(&expected.file_name)
+                {
+                    return reject("copilot_mismatch");
+                }
+                phase = Phase::Loaded;
+            }
+            "SubTaskCompleted" if task == STARS => {
+                if phase != Phase::Loaded || p.subtask.as_deref() != Some("ProcessTask") {
+                    return reject("unexpected_stars");
+                }
+                phase = Phase::Stars;
+            }
+            "TaskChainCompleted" => {
+                if phase != Phase::Stars {
+                    return reject("missing_stars");
+                }
+                // Inspect the rest of the file before reporting a candidate.
+                phase = Phase::Ended;
+            }
+            "TaskChainExtraInfo" | "SubTaskStart" | "SubTaskCompleted" | "SubTaskExtraInfo" => {}
+            _ => return reject("unexpected_event"),
+        }
+    }
+    if phase == Phase::Ended {
+        Report {
+            evidence: Evidence::Candidate,
+            reason: "matched_sequence",
+            event_number: None,
+        }
+    } else {
+        Report {
+            evidence: Evidence::Unconfirmed,
+            reason: "incomplete_sequence",
+            event_number: None,
+        }
+    }
+}

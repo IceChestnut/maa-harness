@@ -4,7 +4,7 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 计划](docs/specs/m2-maacore.md)
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 规格](docs/specs/m2-maacore.md)
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
@@ -31,6 +31,19 @@
 | `1` | 换作业 | 第 3 步两星。第 4 步排除 10001，第 5 步用 10002 拿到三星。两关完成后模拟切换至 EV-2 |
 | `2` | 理智不足 | 立即暂停，尝试次数保持不变 |
 | `3` | 连续失败 | 同一关用完三份作业后锁定，模拟通知并终止 |
+
+## 离线核验 Copilot 回调
+
+M2-01 提供只读命令，帮助检查一次作业的结算证据。把[完整样本](examples/copilot/normal.json)和[缺少星级的样本](examples/copilot/missing-stars.json)另存到程序所在目录，再运行以下命令。
+
+```sh
+./maa-harness verify-copilot normal.json
+./maa-harness verify-copilot missing-stars.json
+```
+
+第一条返回 `candidate_3star`，第二条返回 `unconfirmed`，原因是 `missing_stars`。两个文件都有任务链完成事件。对比两份记录，可以看到只有第一份包含普通关三星子任务的完成事件。
+
+输入是[约定格式](docs/specs/m2-maacore.md)的单次尝试记录。命令不读取演练存档或 MAA 日志，不会启动游戏、写入进度或切换日常。三星候选仍需真实样本验证。
 
 ## 保存进度与轨迹
 

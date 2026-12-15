@@ -31,6 +31,21 @@
 
 返回候选或未确认时需给出可诊断的原因。无论结果如何，命令都不得联网、启动 MaaCore、写入活动存档或改变日常配置。保守拒绝会漏掉部分有效记录，后续须用真实样本确认哪些中间事件可以安全放行。
 
+### 复验 M2-01
+
+在仓库根目录用[两个合成样本](../../examples/copilot)复现。下面假设可执行文件在当前目录。
+
+```sh
+./maa-harness verify-copilot examples/copilot/normal.json
+./maa-harness verify-copilot examples/copilot/missing-stars.json
+```
+
+第一条应返回 `{"evidence":"candidate_3star","reason":"matched_sequence"}`。第二条应返回 `{"evidence":"unconfirmed","reason":"missing_stars","event_number":3}`。事件编号从 1 开始，表示判定失败的位置。文件结束仍缺少后续事件时，原因是 `incomplete_sequence`，没有对应事件编号。
+
+[核验器](../../src/copilot.rs)限制单个文件最大为 8 MiB。必要的外层字段缺失或类型错误为输入错误。已识别的装载事件若没有匹配的关卡和文件，按证据不足处理。未知回调类型也会阻止通过。当前不处理突袭关、多作业批次、M1 JSONL、截图或原始设备日志。
+
+[验收测试](../../tests/copilot.rs)的名称前缀与 V1–V5 对应。在装有工具链的环境执行 `cargo test --locked --test copilot`，或查看托管工作流的测试结果。
+
 ## M2-02 至 M2-05 · 实机前后的验证顺序
 
 | 编号 | 工作与完成条件 | 失败行为 |

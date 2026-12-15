@@ -3,6 +3,7 @@ mod tui;
 use maa_harness::{
     Result,
     agent::{Offline, Policy, Session},
+    copilot::{self, Evidence},
     llm::ChatClient,
     store::Store,
     tools::Scenario,
@@ -12,6 +13,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
+  maa-harness verify-copilot <FILE>
   maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--data-dir DIR] [--json] [--llm]
   maa-harness --help | --version
 
@@ -22,6 +24,28 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
+        Some("verify-copilot") => {
+            args.next();
+            if args.len() != 1 {
+                eprintln!("Usage: maa-harness verify-copilot <FILE>");
+                return ExitCode::from(2);
+            }
+            let path = PathBuf::from(args.next().unwrap());
+            return match copilot::verify(&path) {
+                Ok(report) => {
+                    println!("{}", json!(report));
+                    if report.evidence == Evidence::Candidate {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(3)
+                    }
+                }
+                Err(error) => {
+                    eprintln!("verify-copilot: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("tui") if single => {
             return match tui::show() {
                 Ok(()) => ExitCode::SUCCESS,

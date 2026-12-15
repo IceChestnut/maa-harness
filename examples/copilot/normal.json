@@ -1,0 +1,50 @@
+{
+  "expected": {
+    "instance_id": "demo",
+    "task_id": 17,
+    "stage_name": "mock_stage_02",
+    "file_name": "20001.json"
+  },
+  "events": [
+    {
+      "instance_id": "demo",
+      "kind": "TaskChainStart",
+      "payload": { "taskchain": "Copilot", "taskid": 17 }
+    },
+    {
+      "instance_id": "demo",
+      "kind": "SubTaskExtraInfo",
+      "payload": {
+        "taskchain": "Copilot",
+        "taskid": 17,
+        "what": "CopilotListLoadTaskFileSuccess",
+        "details": { "stage_name": "mock_stage_02", "file_name": "20001.json" }
+      }
+    },
+    {
+      "instance_id": "demo",
+      "kind": "SubTaskStart",
+      "payload": {
+        "taskchain": "Copilot",
+        "taskid": 17,
+        "subtask": "ProcessTask",
+        "details": { "task": "StageDrops-Stars-3" }
+      }
+    },
+    {
+      "instance_id": "demo",
+      "kind": "SubTaskCompleted",
+      "payload": {
+        "taskchain": "Copilot",
+        "taskid": 17,
+        "subtask": "ProcessTask",
+        "details": { "task": "StageDrops-Stars-3" }
+      }
+    },
+    {
+      "instance_id": "demo",
+      "kind": "TaskChainCompleted",
+      "payload": { "taskchain": "Copilot", "taskid": 17 }
+    }
+  ]
+}
