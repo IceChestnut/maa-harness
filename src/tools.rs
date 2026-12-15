@@ -160,26 +160,26 @@ impl Sandbox {
                 {
                     return Err("target must match the verified three-star farming stage");
                 }
-                let mut result=json!({"stage":target_stage,"simulated":true});
-                if let Some(mode)=self.switch_check {
-                    let success=match switch::rehearse(&self.state,mode) {
-                        Ok(receipt)=>{
-                            result["switch_check"]=json!(receipt);
+                let mut result = json!({"stage":target_stage,"simulated":true});
+                if let Some(mode) = self.switch_check {
+                    let success = match switch::rehearse(&self.state, mode) {
+                        Ok(receipt) => {
+                            result["switch_check"] = json!(receipt);
                             receipt.readback_verified
                         }
-                        Err(_)=>{
-                            result["switch_check"]=json!({"error":"transaction_failed"});
+                        Err(_) => {
+                            result["switch_check"] = json!({"error":"transaction_failed"});
                             false
                         }
                     };
                     if !success {
-                        self.stop=Some("switch_failed");
-                        result["success"]=json!(false);
+                        self.stop = Some("switch_failed");
+                        result["success"] = json!(false);
                         return Ok(result);
                     }
                 }
-                self.state.daily_config_switched=true;
-                result["success"]=json!(true);
+                self.state.daily_config_switched = true;
+                result["success"] = json!(true);
                 Ok(result)
             }
             Action::NotifyAndHalt { level, message } => {

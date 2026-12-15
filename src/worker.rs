@@ -196,7 +196,10 @@ fn decode(buf: &[u8], id: &str, pid: u32) -> Option<Check> {
             verification: Report::unconfirmed(reason),
         });
     }
-    if header["kind"] != "ready" || data["protocol"] != PROTOCOL {
+    if header["kind"] != "ready" || data["protocol"] != PROTOCOL
+        || data["library"].as_str()?.trim().is_empty()
+        || data["resources"].as_str()?.trim().is_empty()
+    {
         return None;
     }
     let mut events = vec![];
@@ -204,12 +207,18 @@ fn decode(buf: &[u8], id: &str, pid: u32) -> Option<Check> {
         let frame = lines.next()??;
         match frame["kind"].as_str()? {
             "callback" => events.push(frame.get("data")?.clone()),
-            "done" if lines.next().is_none() => break,
+            "done" if frame.get("data")==Some(&Value::Null) && lines.next().is_none() => break,
             _ => return None,
         }
     }
     // These expectations belong to the parent. Do not trust identity supplied by the child.
-    let record = json!({"expected":{"instance_id":id,"task_id":17,"stage_name":"mock_stage_02","file_name":"20001.json"},"events":events});
+    let record = json!({
+        "expected": {
+            "instance_id":id, "task_id":17,
+            "stage_name":"mock_stage_02", "file_name":"20001.json"
+        },
+        "events":events
+    });
     let verification = copilot::verify_bytes(&serde_json::to_vec(&record).ok()?).ok()?;
     Some(Check {
         mode: "mock",
@@ -228,9 +237,12 @@ mod tests {
     #[test]
     fn rejects_incomplete_duplicate_and_oversized_frames() {
         let ready = "{\"id\":\"a\",\"kind\":\"ready\",\"data\":{\"protocol\":1,\"library\":\"l\",\"resources\":\"r\"}}\n";
-        let done = "{\"id\":\"a\",\"kind\":\"done\"}\n";
+        let done = "{\"id\":\"a\",\"kind\":\"done\",\"data\":null}\n";
         for input in [
             ready.to_string(),
+            format!("{ready}{done}").replace("\"library\":\"l\"", "\"library\":\"\""),
+            format!("{ready}{done}").replace("\"protocol\":1", "\"protocol\":2"),
+            format!("{ready}{done}").replace("null", "true"),
             format!("{ready}{done}{done}"),
             format!("{ready}{}{done}", " ".repeat(LIMIT)),
         ] {

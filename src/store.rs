@@ -67,7 +67,10 @@ impl Store {
         line["type"] = json!("tool_call");
         writeln!(self.trace, "{line}")?;
         if event.guardrail_passed {
-            atomic_write(&self.root.join("activity_state.json"), &serde_json::to_vec_pretty(state)?)?;
+            atomic_write(
+                &self.root.join("activity_state.json"),
+                &serde_json::to_vec_pretty(state)?,
+            )?;
         }
         Ok(())
     }

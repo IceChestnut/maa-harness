@@ -94,7 +94,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut as_json = false;
     let mut dir = PathBuf::from(".");
     let mut scenario = Scenario::Retry;
-    let mut switch_check=None;
+    let mut switch_check = None;
     let err = || {
         eprintln!("{HELP}");
         Ok(ExitCode::from(2))
@@ -104,11 +104,13 @@ fn dispatch() -> Result<ExitCode> {
             "--dry-run" => dry_run = true,
             "--llm" => llm = true,
             "--json" => as_json = true,
-            "--switch-check"=>switch_check=Some(match args.next().as_deref(){
-                Some("normal")=>Check::Normal,
-                Some("rollback")=>Check::Rollback,
-                _=>return err(),
-            }),
+            "--switch-check" => {
+                switch_check = Some(match args.next().as_deref() {
+                    Some("normal") => Check::Normal,
+                    Some("rollback") => Check::Rollback,
+                    _ => return err(),
+                })
+            }
             "--scenario" => {
                 scenario = match args.next().as_deref() {
                     Some("retry") => Scenario::Retry,
@@ -130,7 +132,13 @@ fn dispatch() -> Result<ExitCode> {
     run(dir, scenario, as_json, llm, switch_check)
 }
 
-fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool,switch_check:Option<Check>) -> Result<ExitCode> {
+fn run(
+    dir: PathBuf,
+    scenario: Scenario,
+    as_json: bool,
+    llm: bool,
+    switch_check: Option<Check>,
+) -> Result<ExitCode> {
     let mut policy: Box<dyn Policy> = if llm {
         Box::new(ChatClient::from_env()?)
     } else {
@@ -140,7 +148,7 @@ fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool,switch_check:O
     let mut session = Session::default();
     session.game.state = state;
     session.game.scenario = scenario;
-    session.game.switch_check=switch_check;
+    session.game.switch_check = switch_check;
     while session.outcome().is_none() {
         session.advance(policy.as_mut())?;
         let event = session.events.last().unwrap();
@@ -154,10 +162,15 @@ fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm: bool,switch_check:O
     }
     let outcome = session.outcome().unwrap();
     if as_json {
-        let mut summary=json!({"mode":"dry-run","run_id":store.run_id,"outcome":outcome,
+        let mut summary = json!({"mode":"dry-run","run_id":store.run_id,"outcome":outcome,
             "trace":store.trace_path,"state":session.game.state,"steps":session.events.len()});
-        if switch_check.is_some(){
-            summary["switch_check"]=json!(session.events.last().and_then(|event|event.result_summary.get("switch_check")));
+        if switch_check.is_some() {
+            summary["switch_check"] = json!(
+                session
+                    .events
+                    .last()
+                    .and_then(|event| event.result_summary.get("switch_check"))
+            );
         }
         println!("{summary}");
     } else {
