@@ -20,7 +20,8 @@
 
 ## 构建与发布
 
-- 提交到 `main`、提交拉取请求或手动运行工作流，都会在 GitHub 托管机执行格式检查、Clippy、测试和依赖审计。通过后，三种平台分别编译、运行测试并检查可执行文件。
+- 提交到 `main` 或提交拉取请求后，GitHub 托管机执行格式检查、Clippy、测试和依赖审计。Windows 和 Intel Mac 会运行原生测试。为缩短排队时间，日常构建在 Intel Mac 交叉编译 Apple Silicon 程序及测试，并用 `lipo` 校验架构。
+- 如需在 Apple Silicon 上实际运行测试，请在 Actions 的 **Rust CI** 页面选择 **Run workflow**。手动运行和版本标签都使用三种原生运行器。
 - 推送与 `Cargo.toml` 版本一致的 `vX.Y.Z` 标签，会在全部检查通过后创建包含三个安装包和 `SHA256SUMS` 的 GitHub Release 草稿，由维护者检查后发布。
 - 本地开发可选。安装 rustup 后，项目通过 `rust-toolchain.toml` 选择工具链。运行 `cargo test --locked` 执行测试。
 
