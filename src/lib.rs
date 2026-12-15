@@ -3,6 +3,8 @@ pub mod agent;
 pub mod copilot;
 pub mod llm;
 pub mod store;
+pub mod switch;
 pub mod tools;
+pub mod worker;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

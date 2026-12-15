@@ -8,6 +8,8 @@
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
+**M2 · 离线验证** 可以独立核验结算记录，用模拟子进程复现崩溃与超时，在临时文件上演练切换失败和恢复。当前程序不提供真实游戏执行入口。
+
 ## 直接下载
 
 打开 [Rust CI](https://github.com/IceChestnut/maa-harness/actions/workflows/ci.yml)，选择最近一次成功的 `main` 构建，在 **Artifacts** 中按平台下载。需要登录 GitHub。构建产物保留 14 天。
@@ -45,6 +47,20 @@ M2-01 提供只读命令，帮助检查一次作业的结算证据。把[完整�
 
 输入是[约定格式](docs/specs/m2-maacore.md)的单次尝试记录。命令不读取演练存档或 MAA 日志，不会启动游戏、写入进度或切换日常。三星候选仍需真实样本验证。
 
+## 看一次 Worker 故障
+
+下面的命令内置合成样本，无需下载其他文件。每次启动一个独立的模拟子进程，父进程检查退出状态和回调证据后打印 JSON。
+
+```sh
+./maa-harness worker-check normal
+./maa-harness worker-check crash
+./maa-harness worker-check timeout
+```
+
+三个场景使用相同的普通关回调。后两个场景在发完消息后分别模拟异常退出和挂起。即使看到了结束标记，父进程也只在正常退出且证据完整时返回 `candidate_3star`。故障演练返回 `unconfirmed` 和退出码 3，不会重试或修改存档。
+
+还可以试用 `missing-stars`、`missing-library`、`load-error`、`wrong-id`、`malformed`。版本号与加载错误都是模拟值。详见 [Worker 协议与验收场景](docs/specs/m2-maacore.md)。
+
 ## 保存进度与轨迹
 
 以下命令在可写目录下运行。首次运行选用新的数据目录，之后沿用同一目录即可续跑。
@@ -60,6 +76,19 @@ M2-01 提供只读命令，帮助检查一次作业的结算证据。把[完整�
 - 数据目录默认是当前工作目录。进度写入 `state/activity_state.json`，每次运行的工具调用写入 `logs/traces/<run_id>.jsonl`，时间戳为 Unix 毫秒。同一目录只允许一个写入者。
 - 已完成的存档再次执行为 0 步。因连续失败锁定的关卡不会在重启后自动重试。若要从头演练，请指定新的 `--data-dir`。
 - 退出码 `0` 表示完成，`1` 表示运行错误，`2` 表示参数错误，`3` 表示暂停或终止。理智不足的示例会先返回 `3`，下一条命令演示恢复。
+
+## 演练配置回滚与续跑
+
+在一个全新的数据目录里，先注入故障，再沿用该目录正常切换。第一条命令预期退出 3，请分开执行。
+
+```sh
+./maa-harness run --dry-run --switch-check rollback --data-dir ./state/recovery --json
+./maa-harness run --dry-run --switch-check normal --data-dir ./state/recovery --json
+```
+
+第一次应看到 `outcome = switch_failed`、`switch_check.restored = true` 和 `daily_config_switched = false`。第二次应看到 `steps = 2`、`switch_check.readback_verified = true` 和 `daily_config_switched = true`。这两步是重新确认活动和切换模拟日常，已完成的作业不会重打。
+
+`--data-dir` 指定演练存档与日志的位置。合成日常配置和备份单独放在程序创建的临时目录，每次检查结束后释放。命令不接受真实配置文件路径。若已有完成的存档，命令返回 0 步，`switch_check` 为 `null`。
 
 ## 可选的模型决策
 
@@ -77,6 +106,7 @@ M2-01 提供只读命令，帮助检查一次作业的结算证据。把[完整�
 2. 对照 [工具定义和消息构造](src/llm.rs) 与 [参数检查和模拟执行](src/tools.rs)，查找允许碎石的提议在哪一步被拒绝。
 3. 查看 [存档校验](src/activity.rs)、[文件锁和原子替换](src/store.rs) 以及[重启测试](tests/agent.rs)，理解为什么失败过的作业不会被重复使用。
 4. [TUI](src/tui.rs) 每次计时或单步调用一次相同的循环。[HTTP 测试](tests/llm.rs) 用回环服务验证拦截信息会回到模型，不需要真实密钥。
+5. 对照 [Worker](src/worker.rs) 和[临时配置事务](src/switch.rs)，观察两个不同的完成条件。前者需要子进程正常退出、协议完整和回调匹配，后者需要回读验证成功。
 
 ## 构建与发布
 
