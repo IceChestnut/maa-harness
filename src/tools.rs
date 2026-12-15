@@ -14,6 +14,10 @@ pub enum Scenario {
 pub struct Call {
     pub name: String,
     pub arguments: Value,
+    #[serde(skip)]
+    pub id: Option<String>,
+    #[serde(skip)]
+    pub tokens: Value,
 }
 
 impl Call {
@@ -21,6 +25,8 @@ impl Call {
         Self {
             name: name.to_owned(),
             arguments,
+            id: None,
+            tokens: Value::Null,
         }
     }
 }

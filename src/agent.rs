@@ -21,6 +21,10 @@ pub struct Event {
     pub step: usize,
     pub timestamp_ms: u64,
     pub tool_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub tokens: Value,
     pub arguments: Value,
     pub guardrail_passed: bool,
     pub result_summary: Value,
@@ -107,6 +111,8 @@ impl Session {
             step: self.events.len() + 1,
             timestamp_ms,
             tool_name: call.name,
+            tool_call_id:call.id,
+            tokens:call.tokens,
             arguments: call.arguments,
             guardrail_passed: passed,
             result_summary: result.unwrap_or_else(|reason| json!({"error":reason})),

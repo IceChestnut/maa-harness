@@ -2,7 +2,8 @@ mod tui;
 
 use maa_harness::{
     Result,
-    agent::{Offline, Session},
+    agent::{Offline, Policy, Session},
+    llm::ChatClient,
     store::Store,
     tools::Scenario,
 };
@@ -11,22 +12,25 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
-  maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--data-dir DIR] [--json]
+  maa-harness run --dry-run [--scenario retry|no-sanity|defeat] [--data-dir DIR] [--json] [--llm]
   maa-harness --help | --version
 
-模拟两关活动，进度保存在数据目录下。不会连接游戏或修改 MAA 配置。";
+模拟两关活动，进度保存在数据目录下。不会连接游戏或修改 MAA 配置。
+仅 --llm 会向 MAA_LLM_BASE_URL 发送演练上下文，可能产生模型费用。";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
-        Some("tui") if single => return match tui::show() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("maa-harness: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        Some("tui") if single => {
+            return match tui::show() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("maa-harness: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         None | Some("-h" | "--help") => {
             println!("{HELP}");
             return ExitCode::SUCCESS;
@@ -41,6 +45,7 @@ fn main() -> ExitCode {
         _ => {}
     }
     let mut dry_run = false;
+    let mut llm = false;
     let mut as_json = false;
     let mut dir = PathBuf::from(".");
     let mut scenario = Scenario::Retry;
@@ -51,6 +56,7 @@ fn main() -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
+            "--llm" => llm = true,
             "--json" => as_json = true,
             "--scenario" => {
                 scenario = match args.next().as_deref() {
@@ -70,7 +76,7 @@ fn main() -> ExitCode {
     if !dry_run {
         return err();
     }
-    match run(dir, scenario, as_json) {
+    match run(dir, scenario, as_json, llm) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("maa-harness: {error}");
@@ -79,14 +85,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(dir: PathBuf, scenario: Scenario, as_json: bool) -> Result<ExitCode> {
+fn run(dir: PathBuf, scenario: Scenario, as_json: bool, llm:bool) -> Result<ExitCode> {
+    let mut policy:Box<dyn Policy>=if llm {Box::new(ChatClient::from_env()?)} else {Box::new(Offline)};
     let (mut store, state) = Store::open(&dir)?;
     let mut session = Session::default();
     session.game.state = state;
     session.game.scenario = scenario;
-    let mut policy = Offline;
     while session.outcome().is_none() {
-        session.advance(&mut policy)?;
+        session.advance(policy.as_mut())?;
         let event = session.events.last().unwrap();
         store.record(&session.game.state, event)?;
         if !as_json {
