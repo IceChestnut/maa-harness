@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod agent;
+pub mod clock;
 pub mod copilot;
 pub mod llm;
 pub mod matching;
