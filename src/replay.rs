@@ -163,7 +163,7 @@ fn print_agenda(agenda: &timeline::Agenda) {
     }
     println!("\n期末任务 · 只按库存变化计进度");
     for (item, task) in &agenda.tasks {
-        let (kind,status)=task_labels(task);
+        let (kind, status) = task_labels(task);
         println!(
             "  {item} · {kind} · {status} · 还缺 {} · 建议 {} 次",
             crate::farm_report::quantity(task.remaining),
@@ -175,18 +175,18 @@ fn print_agenda(agenda: &timeline::Agenda) {
     }
 }
 
-pub fn task_labels(task:&timeline::agenda::Task)->(&'static str,&'static str){
-    use timeline::agenda::{Kind,Status};
-    let kind=match task.kind{
-        Kind::Craft=>"合成",
-        Kind::Farm=>"刷取",
-        Kind::Manual=>"人工",
+pub fn task_labels(task: &timeline::agenda::Task) -> (&'static str, &'static str) {
+    use timeline::agenda::{Kind, Status};
+    let kind = match task.kind {
+        Kind::Craft => "合成",
+        Kind::Farm => "刷取",
+        Kind::Manual => "人工",
     };
-    let status=match task.status{
-        Status::Pending=>"待补",
-        Status::Satisfied=>"已补齐",
-        Status::Released=>"需求解除",
-        Status::NeedsReview=>"待核实",
+    let status = match task.status {
+        Status::Pending => "待补",
+        Status::Satisfied => "已补齐",
+        Status::Released => "需求解除",
+        Status::NeedsReview => "待核实",
     };
-    (kind,status)
+    (kind, status)
 }

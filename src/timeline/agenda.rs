@@ -20,12 +20,21 @@ pub struct Visit {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all="snake_case")]
-pub enum Kind {Farm,Craft,Manual}
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Farm,
+    Craft,
+    Manual,
+}
 
 #[derive(Serialize)]
-#[serde(rename_all="snake_case")]
-pub enum Status {Pending,Satisfied,Released,NeedsReview}
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Pending,
+    Satisfied,
+    Released,
+    NeedsReview,
+}
 
 #[derive(Serialize)]
 pub struct Task {
