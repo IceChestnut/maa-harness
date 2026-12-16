@@ -46,7 +46,7 @@ struct Cost {
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     Event,
     Chip,
     Regular,
@@ -289,9 +289,9 @@ impl Ledger<'_> {
     }
 }
 
-fn choose(
+fn choose<'a>(
     period: Period,
-    routes: &[Route],
+    routes: impl Iterator<Item=&'a Route>,
     needs: &BTreeMap<String, Need>,
     targets: &Bill,
     review: &[String],
@@ -305,7 +305,6 @@ fn choose(
         return hold("needs_review");
     }
     routes
-        .iter()
         .filter(|r| r.open && r.auto_deploy)
         .filter_map(|r| {
             let shortage = needs
@@ -346,7 +345,7 @@ pub fn plan(bytes: &[u8], period: Option<Period>) -> Result<Plan> {
     if let Some(period) = period {
         planner.period = period;
     }
-    let f = planner.forecast()?;
+    let f = planner.forecast(|_,_|true)?;
     Ok(Plan {
         period: planner.period,
         baseline_level: BASELINE,
@@ -407,7 +406,11 @@ impl Planner {
         Ok(())
     }
 
-    pub fn forecast(&self) -> Result<Forecast> {
+    pub fn stage_kind(&self, stage:&str) -> Option<Kind> {
+        self.routes.iter().find(|r|r.stage==stage).map(|r|r.kind)
+    }
+
+    pub fn forecast(&self,scheduled:impl Fn(Kind,&str)->bool) -> Result<Forecast> {
         let mut review = self.review.clone();
         let mut ledger = Ledger {
             inventory: &self.inventory,
@@ -453,7 +456,7 @@ impl Planner {
         chip_queue.retain(|item| seen.insert(item.clone()));
         let decision = choose(
             self.period,
-            &self.routes,
+            self.routes.iter().filter(|r|scheduled(r.kind,&r.stage)),
             &needs,
             &self.stock_targets,
             &review,

@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 fn sample() -> Value {
-    serde_json::from_slice(timeline::DEMO).unwrap()
+    // Keep these regression cases on the pre-calendar, manually scheduled fixture.
+    serde_json::from_slice(include_bytes!("../examples/timeline/demo.json")).unwrap()
 }
 fn run(input: Value) -> Value {
     serde_json::to_value(simulate(&serde_json::to_vec(&input).unwrap(), None).unwrap()).unwrap()
