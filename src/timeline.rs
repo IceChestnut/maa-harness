@@ -1,144 +1,198 @@
 //! Replay an explicitly scheduled, read-only sequence of P-06 observations.
 use crate::{
     Result,
-    clock::{Clock,VirtualClock},
-    matching::{MAX_BYTES,label},
-    reserves::{self,Decision,Period,Planner,Snapshot},
+    clock::{Clock, VirtualClock},
+    matching::{MAX_BYTES, label},
+    reserves::{self, Decision, Period, Planner, Snapshot},
 };
-use serde::{Deserialize,Serialize};
-use std::collections::{BTreeMap,BTreeSet};
-use time::{Duration,OffsetDateTime,Time,format_description::well_known::Rfc3339};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use time::{Duration, OffsetDateTime, Time, format_description::well_known::Rfc3339};
 
-pub const DEMO:&[u8]=include_bytes!("../examples/timeline/demo.json");
+pub const DEMO: &[u8] = include_bytes!("../examples/timeline/demo.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scenario {
-    start:String,
-    days:u8,
-    logins:Vec<String>,
-    snapshot:Option<Snapshot>,
+    start: String,
+    days: u8,
+    logins: Vec<String>,
+    snapshot: Option<Snapshot>,
     #[serde(default)]
-    changes:Vec<Change>,
+    changes: Vec<Change>,
 }
 
-#[derive(Deserialize,Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     #[serde(skip_serializing)]
-    at:String,
-    #[serde(skip_serializing_if="Option::is_none")]
-    pub period:Option<Period>,
-    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
-    pub inventory:BTreeMap<String,u32>,
-    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
-    pub open:BTreeMap<String,bool>,
+    at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period: Option<Period>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inventory: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub open: BTreeMap<String, bool>,
 }
 
 #[derive(Default)]
 struct Wake {
-    login:bool,
-    change:Option<Change>,
+    login: bool,
+    change: Option<Change>,
 }
 
 #[derive(Serialize)]
 pub struct Tick {
-    pub at:String,
-    pub elapsed_minutes:u64,
-    pub period:Period,
-    pub change:Option<Change>,
-    pub decision:Option<Decision>,
+    pub at: String,
+    pub elapsed_minutes: u64,
+    pub period: Period,
+    pub change: Option<Change>,
+    pub decision: Option<Decision>,
+    pub pending_chip_types: Option<usize>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub review_hint:Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct Timeline {
-    pub start:String,
-    pub end:String,
-    pub days:u8,
-    pub login_count:usize,
-    pub ticks:Vec<Tick>,
+    pub start: String,
+    pub end: String,
+    pub days: u8,
+    pub login_count: usize,
+    pub ticks: Vec<Tick>,
 }
 
-fn timestamp(raw:&str)->Result<OffsetDateTime>{
-    let instant=OffsetDateTime::parse(raw,&Rfc3339)
-        .map_err(|_|"时间须为带 UTC 偏移的 RFC 3339 日期时间")?;
-    if instant.unix_timestamp()<0 || instant.second()!=0 || instant.nanosecond()!=0{
+fn timestamp(raw: &str) -> Result<OffsetDateTime> {
+    let instant = OffsetDateTime::parse(raw, &Rfc3339)
+        .map_err(|_| "时间须为带 UTC 偏移的 RFC 3339 日期时间")?;
+    if instant.unix_timestamp() < 0 || instant.second() != 0 || instant.nanosecond() != 0 {
         return Err("时间须为 Unix 纪元起的整分钟".into());
     }
     Ok(instant)
 }
 
-fn login(raw:&str)->Result<Time>{
-    let (h,m)=raw.split_once(':').ok_or("上线时间应为 HH:MM")?;
-    if h.len()!=2 || m.len()!=2 || !h.bytes().chain(m.bytes()).all(|c|c.is_ascii_digit()){
+fn login(raw: &str) -> Result<Time> {
+    let (h, m) = raw.split_once(':').ok_or("上线时间应为 HH:MM")?;
+    if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|c| c.is_ascii_digit()) {
         return Err("上线时间应为 HH:MM".into());
     }
-    Ok(Time::from_hms(h.parse()?,m.parse()?,0)?)
+    Ok(Time::from_hms(h.parse()?, m.parse()?, 0)?)
 }
 
-fn schedule(start:OffsetDateTime,days:u8,logins:Vec<String>,changes:Vec<Change>)->Result<BTreeMap<OffsetDateTime,Wake>>{
-    if !(1..=12).contains(&logins.len()) || changes.len()>2048{
+fn schedule(
+    start: OffsetDateTime,
+    days: u8,
+    logins: Vec<String>,
+    changes: Vec<Change>,
+) -> Result<BTreeMap<OffsetDateTime, Wake>> {
+    if !(1..=12).contains(&logins.len()) || changes.len() > 2048 {
         return Err("每天需要 1–12 个上线点，环境变化最多 2048 条".into());
     }
-    let mut queue=BTreeMap::<OffsetDateTime,Wake>::new();
-    let mut seen=BTreeSet::new();
-    for raw in logins{
-        let time=login(&raw)?;
-        if !seen.insert(time){return Err("每日上线时间重复".into())}
-        let first=start.replace_time(time);
-        let shift=i64::from(first<start);
-        for i in 0..i64::from(days){
-            let at=first.checked_add(Duration::days(i+shift)).ok_or("上线日期溢出")?;
-            queue.entry(at).or_default().login=true;
+    let mut queue = BTreeMap::<OffsetDateTime, Wake>::new();
+    let mut seen = BTreeSet::new();
+    for raw in logins {
+        let time = login(&raw)?;
+        if !seen.insert(time) {
+            return Err("每日上线时间重复".into());
+        }
+        let first = start.replace_time(time);
+        let shift = i64::from(first < start);
+        for i in 0..i64::from(days) {
+            let at = first
+                .checked_add(Duration::days(i + shift))
+                .ok_or("上线日期溢出")?;
+            queue.entry(at).or_default().login = true;
         }
     }
-    for change in changes{
-        if change.period.is_none() && change.inventory.is_empty() && change.open.is_empty(){
-            return Err("环境变化不能为空".into())
+    for change in changes {
+        if change.period.is_none() && change.inventory.is_empty() && change.open.is_empty() {
+            return Err("环境变化不能为空".into());
         }
-        if !change.inventory.keys().chain(change.open.keys()).all(|k|label(k)){
-            return Err("库存或关卡名称无效".into())
+        if !change
+            .inventory
+            .keys()
+            .chain(change.open.keys())
+            .all(|k| label(k))
+        {
+            return Err("库存或关卡名称无效".into());
         }
-        let at=timestamp(&change.at)?.checked_to_offset(start.offset()).ok_or("时区换算超出范围")?;
-        if at<start{return Err("环境变化不能早于起点".into())}
-        if queue.entry(at).or_default().change.replace(change).is_some(){
-            return Err("同刻的环境变化请合并为一条".into())
+        let at = timestamp(&change.at)?
+            .checked_to_offset(start.offset())
+            .ok_or("时区换算超出范围")?;
+        if at < start {
+            return Err("环境变化不能早于起点".into());
+        }
+        if queue
+            .entry(at)
+            .or_default()
+            .change
+            .replace(change)
+            .is_some()
+        {
+            return Err("同刻的环境变化请合并为一条".into());
         }
     }
     Ok(queue)
 }
 
-pub fn simulate(bytes:&[u8],days_override:Option<u8>)->Result<Timeline>{
-    if bytes.len()>MAX_BYTES{return Err("输入超过 2 MiB".into())}
-    let input:Scenario=serde_json::from_slice(bytes)?;
-    let days=days_override.unwrap_or(input.days);
-    if !(1..=30).contains(&days){return Err("模拟天数须为 1–30".into())}
-    let start=timestamp(&input.start)?;
-    let end=start.checked_add(Duration::days(i64::from(days))).ok_or("结束日期溢出")?;
-    let queue=schedule(start,days,input.logins,input.changes)?;
-    let mut planner=Planner::new(match input.snapshot{
-        Some(snapshot)=>snapshot,
-        None=>serde_json::from_slice(reserves::DEMO)?,
+pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
+    if bytes.len() > MAX_BYTES {
+        return Err("输入超过 2 MiB".into());
+    }
+    let input: Scenario = serde_json::from_slice(bytes)?;
+    let days = days_override.unwrap_or(input.days);
+    if !(1..=30).contains(&days) || !(1..=30).contains(&input.days) {
+        return Err("模拟天数须为 1–30".into());
+    }
+    let start = timestamp(&input.start)?;
+    let end = start
+        .checked_add(Duration::days(i64::from(days)))
+        .ok_or("结束日期溢出")?;
+    let queue = schedule(start, days, input.logins, input.changes)?;
+    let mut planner = Planner::new(match input.snapshot {
+        Some(snapshot) => snapshot,
+        None => serde_json::from_slice(reserves::DEMO)?,
     })?;
-    let epoch_ms=|t:OffsetDateTime| t.unix_timestamp() as u64*1000;
-    let mut clock=VirtualClock::new(epoch_ms(start));
-    let mut ticks=Vec::new();
-    let mut login_count=0;
-    for (at,wake) in queue {
-        if at>=end {break}
+    let epoch_ms = |t: OffsetDateTime| t.unix_timestamp() as u64 * 1000;
+    let mut clock = VirtualClock::new(epoch_ms(start));
+    let mut ticks = Vec::new();
+    let mut login_count = 0;
+    for (at, wake) in queue {
+        if at >= end {
+            break;
+        }
         clock.advance_to(epoch_ms(at))?;
         // Same-instant changes are a single observation, applied before the one decision.
-        if let Some(change)=&wake.change{
-            if let Some(period)=change.period{planner.period=period;}
+        if let Some(change) = &wake.change {
+            if let Some(period) = change.period {
+                planner.period = period;
+            }
             planner.inventory.extend(change.inventory.clone());
-            for (stage,&open) in &change.open{planner.set_open(stage,open)?;}
+            for (stage, &open) in &change.open {
+                planner.set_open(stage, open)?;
+            }
         }
-        let decision=if wake.login{
-            login_count+=1;
-            Some(planner.forecast()?.decision)
-        } else {None};
-        ticks.push(Tick{at:at.format(&Rfc3339)?,elapsed_minutes:(clock.now_ms()-epoch_ms(start))/60_000,
-            period:planner.period,change:wake.change,decision});
+        let forecast = if wake.login {
+            login_count += 1;
+            Some(planner.forecast()?)
+        } else {
+            None
+        };
+        ticks.push(Tick {
+            at: at.format(&Rfc3339)?,
+            elapsed_minutes: (clock.now_ms() - epoch_ms(start)) / 60_000,
+            period: planner.period,
+            change: wake.change,
+            pending_chip_types:forecast.as_ref().map(|f|f.chip_queue.len()),
+            review_hint:forecast.as_ref().and_then(|f|f.review.first().cloned()),
+            decision:forecast.map(|f|f.decision),
+        });
     }
-    Ok(Timeline{start:start.format(&Rfc3339)?,end:end.format(&Rfc3339)?,days,login_count,ticks})
+    Ok(Timeline {
+        start: start.format(&Rfc3339)?,
+        end: end.format(&Rfc3339)?,
+        days,
+        login_count,
+        ticks,
+    })
 }

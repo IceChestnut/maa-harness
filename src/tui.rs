@@ -1,3 +1,5 @@
+mod history;
+
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use maa_harness::{
     Result,
@@ -32,6 +34,7 @@ struct Screen {
     selected: usize,
     box_index: Option<usize>,
     farm: Option<Plan>,
+    history:Option<history::History>,
     paused: bool,
 }
 
@@ -47,6 +50,14 @@ impl Screen {
             KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
             other => other,
         };
+        if let Some(history)=&mut self.history{
+            match code {
+                KeyCode::Char('q')=>return Ok(false),
+                KeyCode::Char('t')|KeyCode::Esc=>self.history=None,
+                _=>history.navigate(code),
+            }
+            return Ok(true)
+        }
         if let Some(plan) = &self.farm {
             match code {
                 KeyCode::Esc | KeyCode::Char('p') => self.farm = None,
@@ -75,6 +86,10 @@ impl Screen {
             return Ok(true);
         }
         match code {
+            KeyCode::Char('t')=>{
+                self.paused=true;
+                self.history=Some(history::History::demo()?);
+            }
             KeyCode::Char('p') => {
                 self.paused = true;
                 self.farm = Some(reserves::plan(reserves::DEMO, None)?);
@@ -120,6 +135,10 @@ impl Screen {
                 Paragraph::new("请放大终端至 74 × 22 以上 · Q 退出").wrap(Wrap::default()),
                 area,
             );
+            return;
+        }
+        if let Some(history)=&self.history{
+            history.draw(f);
             return;
         }
         if let Some(plan) = &self.farm {
@@ -234,7 +253,7 @@ impl Screen {
             right,
         );
         f.render_widget(
-            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败   B 阵容与养成   P 备料\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
+            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败   B 阵容   P 备料   T 时间线\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
             keys,
         );
     }
@@ -492,6 +511,24 @@ pub fn show() -> Result<()> {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn timeline_navigation_preserves_the_paused_session(){
+        let mut s=Screen::default();
+        s.tick().unwrap();
+        s.key(KeyCode::Char('T')).unwrap();
+        assert!(s.paused);
+        let mut term=Terminal::new(TestBackend::new(74,22)).unwrap();
+        for (key,expected) in [(KeyCode::Down,"EV-8"),(KeyCode::End,"1-7"),(KeyCode::Home,"04:00")]{
+            s.key(key).unwrap();
+            term.draw(|f|s.draw(f)).unwrap();
+            let text:String=term.backend().buffer().content().iter().map(|c|c.symbol()).collect();
+            assert!(text.contains(expected));
+        }
+        assert!(s.key(KeyCode::Esc).unwrap());
+        assert!(s.history.is_none());
+        assert_eq!(s.session.events.len(),1);
+    }
 
     #[test]
     fn farm_preview_replans_without_advancing_the_simulation() {
