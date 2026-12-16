@@ -1,0 +1,26 @@
+{
+  "operators": [
+    {"name":"青岚","owned":true,"elite":2,"level":60,"mastery":{"S2":3}},
+    {"name":"星砂","owned":true,"elite":1,"level":55},
+    {"name":"远灯","owned":true,"elite":2,"level":30,"mastery":{"S3":1}},
+    {"name":"明澈","owned":true,"elite":2,"level":70},
+    {"name":"云岸","owned":false}
+  ],
+  "copilots": [
+    {"stage":"EV-1","id":"10001","rating":96,"slots":[
+      [{"name":"青岚"},{"name":"星砂","elite":1,"level":50}],
+      [{"name":"青岚","mastery":{"S2":3}}]
+    ]},
+    {"stage":"EV-1","id":"10002","rating":93,"slots":[[{"name":"青岚","elite":1,"level":70}]]},
+    {"stage":"EV-1","id":"10003","rating":93,"slots":[[{"name":"明澈"}],[{"name":"星砂"}]]},
+    {"stage":"EV-1","id":"10004","rating":84,"slots":[[{"name":"星砂"}]]},
+    {"stage":"EV-1","id":"10005","rating":99,"slots":[[{"name":"远灯","mastery":{"S3":3}}]]},
+    {"stage":"EV-1","id":"10006","rating":100,"slots":[[{"name":"明澈","modules":{"X":2}}]]},
+    {"stage":"EV-1","id":"10007","rating":98,"slots":[[{"name":"云岸"}]]},
+    {"stage":"EV-2","id":"20001","rating":97,"slots":[[{"name":"云岸"},{"name":"青岚"}]]},
+    {"stage":"EV-2","id":"20002","rating":92,"slots":[[{"name":"明澈","elite":2,"level":60}]]},
+    {"stage":"EV-2","id":"20003","rating":89,"slots":[[{"name":"星砂"}]]},
+    {"stage":"EV-2","id":"20004","rating":99,"slots":[[{"name":"远灯","elite":2,"level":60}],[{"name":"青岚"}]]},
+    {"stage":"EV-2","id":"20005","rating":91,"slots":[[{"name":"星砂","elite":2,"level":30}]]}
+  ]
+}

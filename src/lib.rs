@@ -2,6 +2,7 @@ pub mod activity;
 pub mod agent;
 pub mod copilot;
 pub mod llm;
+pub mod matching;
 pub mod store;
 pub mod switch;
 pub mod tools;
