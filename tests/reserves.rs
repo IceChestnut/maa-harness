@@ -126,3 +126,51 @@ fn r7_reject_invalid_recipe_and_duplicate_stage() {
     v["routes"][0]["stage"] = json!("1-7");
     assert!(reserves::plan(&serde_json::to_vec(&v).unwrap(), None).is_err());
 }
+
+#[test]
+fn r3_same_profession_allocates_existing_dual_chips_to_the_urgent_operator_once() {
+    let mut v=demo();
+    v["costs"]["初禾"]["e2"]=json!({"先锋双芯片":4});
+    v["inventory"]["先锋双芯片"]=json!(5);
+    let out=plan(&v,Period::Off);
+    let needs=&out["needs"];
+    assert_eq!(needs["先锋双芯片"]["required"],8);
+    assert_eq!(needs["先锋双芯片"]["first_for"],"初禾");
+    assert_eq!(needs["先锋芯片组"]["required"],6);
+    assert_eq!(needs["先锋芯片组"]["missing"],4);
+    assert_eq!(needs["芯片助剂"]["required"],3);
+    v["inventory"]["先锋双芯片"]=json!(1);
+    let out=plan(&v,Period::Off);
+    assert_eq!(out["needs"]["先锋芯片组"]["required"],14);
+    assert_eq!(out["needs"]["先锋双芯片"]["first_for"],"星砂");
+}
+
+#[test]
+fn r5_keep_closed_chip_deficits_while_using_a_temporary_fallback() {
+    let mut v=demo();
+    for route in v["routes"].as_array_mut().unwrap() {
+        if route["kind"]=="chip" {route["open"]=json!(false);}
+    }
+    let out=plan(&v,Period::Off);
+    assert_eq!(out["decision"]["reason"],"fallback");
+    assert_eq!(out["chip_queue"].as_array().unwrap().len(),3);
+    v["routes"].as_array_mut().unwrap().push(json!({"stage":"DEMO-3","kind":"regular","item":"研磨石","open":true,"auto_deploy":true}));
+    assert_eq!(plan(&v,Period::Off)["decision"]["stage"],"DEMO-3");
+    v["routes"][5]["open"]=json!(true);
+    assert_eq!(plan(&v,Period::Off)["decision"]["stage"],"PR-C-2");
+}
+
+#[test]
+fn r6_absent_inventory_is_not_zero_and_event_never_routes_to_chip_stages() {
+    let mut v=demo();
+    v["inventory"].as_object_mut().unwrap().remove("先锋双芯片");
+    let out=plan(&v,Period::Off);
+    assert_eq!(out["decision"]["reason"],"needs_review");
+    assert!(out["needs"]["先锋双芯片"]["missing"].is_null());
+    assert!(out["needs"]["先锋芯片组"].is_null());
+    v["inventory"]["先锋双芯片"]=json!(0);
+    for route in v["routes"].as_array_mut().unwrap() {
+        if route["kind"]=="event" {route["open"]=json!(false);}
+    }
+    assert_eq!(plan(&v,Period::Event)["decision"]["reason"],"no_route");
+}

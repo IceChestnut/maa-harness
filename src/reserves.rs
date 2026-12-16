@@ -4,7 +4,10 @@ use crate::{
     matching::{self, label},
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse,collections::{BTreeMap, BTreeSet}};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub const DEMO: &[u8] = include_bytes!("../examples/reserves/demo.json");
 const BASELINE: u8 = 20;
@@ -67,8 +70,13 @@ fn valid_bill(bill: &Bill) -> bool {
 
 impl Snapshot {
     fn validate(&self) -> Result<()> {
-        if self.inventory.keys().any(|s| !label(s)) || !valid_bill(&self.stock_targets)
-            || self.stock_targets.keys().any(|k|self.recipes.contains_key(k)) {
+        if self.inventory.keys().any(|s| !label(s))
+            || !valid_bill(&self.stock_targets)
+            || self
+                .stock_targets
+                .keys()
+                .any(|k| self.recipes.contains_key(k))
+        {
             return Err("库存或储备目标无效".into());
         }
         for (name, cost) in &self.costs {
@@ -91,13 +99,18 @@ impl Snapshot {
             }
         }
         let mut stages = BTreeSet::new();
-        let chip_items:BTreeSet<_>=self.routes.iter().filter(|r|r.kind==Kind::Chip).map(|r|&r.item).collect();
+        let chip_items: BTreeSet<_> = self
+            .routes
+            .iter()
+            .filter(|r| r.kind == Kind::Chip)
+            .map(|r| &r.item)
+            .collect();
         for r in &self.routes {
             if !label(&r.item)
                 || !label(&r.stage)
                 || !stages.insert(&r.stage)
                 || self.recipes.contains_key(&r.item)
-                || (r.kind!=Kind::Chip && chip_items.contains(&r.item))
+                || (r.kind != Kind::Chip && chip_items.contains(&r.item))
                 || (r.stage == "1-7" && r.kind != Kind::Regular)
                 || (r.orundum && r.kind != Kind::Event)
             {
@@ -112,8 +125,8 @@ impl Snapshot {
 pub struct Goal {
     pub name: String,
     pub appearances: usize,
-    pub elite:Option<u8>,
-    pub level:Option<u8>,
+    pub elite: Option<u8>,
+    pub level: Option<u8>,
     pub baseline: bool,
     pub steps: Vec<&'static str>,
     pub copilots: Vec<String>,
@@ -164,26 +177,29 @@ fn goals(
     let mut goals = Vec::new();
     let mut appearances = BTreeMap::new();
     for plan in &report.plans {
-        let names:BTreeSet<_>=plan.slots.iter().flatten().map(|c|&c.name).collect();
-        for name in names { *appearances.entry(name).or_insert(0usize)+=1; }
+        let names: BTreeSet<_> = plan.slots.iter().flatten().map(|c| &c.name).collect();
+        for name in names {
+            *appearances.entry(name).or_insert(0usize) += 1;
+        }
     }
     for op in roster.values().filter(|o| o.owned == Some(true)) {
         let name = &op.name;
         let demand = ranked.get(name);
-        if op.rarity.is_none()
-            || (op.rarity == Some(6) && (op.elite.is_none() || op.level.is_none()))
-        {
-            review.push(format!("{name} 缺少星级或当前练度"));
-            continue;
-        }
-        let baseline = op.rarity == Some(6) && (op.elite, op.level) < (Some(2), Some(BASELINE));
+        let baseline=match (op.rarity,op.elite,op.level) {
+            (Some(6),Some(elite),Some(level))=>(elite,level)<(2,BASELINE),
+            (Some(6)|None,_,_)=>{
+                review.push(format!("{name} 缺少星级或当前练度"));
+                continue;
+            }
+            _=>false,
+        };
         if !baseline && demand.is_none() {
             continue;
         }
         let mut goal = Goal {
             name: name.clone(),
-            elite:op.elite,
-            level:op.level,
+            elite: op.elite,
+            level: op.level,
             appearances: appearances.get(name).copied().unwrap_or(0),
             baseline,
             steps: Vec::new(),
@@ -219,7 +235,12 @@ fn goals(
         }
         goals.push(goal);
     }
-    goals.sort_by_key(|g|(ranked.get(&g.name).map_or(usize::MAX, |(i, _)| *i),Reverse(g.appearances)));
+    goals.sort_by_key(|g| {
+        (
+            ranked.get(&g.name).map_or(usize::MAX, |(i, _)| *i),
+            Reverse(g.appearances),
+        )
+    });
     goals
 }
 
@@ -237,7 +258,7 @@ impl Ledger<'_> {
             required: 0,
             stock: self.inventory.get(item).copied(),
             missing: None,
-            craft:self.recipes.contains_key(item),
+            craft: self.recipes.contains_key(item),
             priority: usize::MAX,
             first_for: None,
         });
@@ -291,12 +312,9 @@ fn choose(
                 .get(&r.item)
                 .filter(|n| n.missing.is_some_and(|m| m > 0));
             let priority = shortage.map_or(usize::MAX, |n| n.priority);
+            let below_target=shortage.and_then(|n| n.stock).zip(targets.get(&r.item)).is_some_and(|(stock,target)|stock<*target);
             let (tier, reason) = match (period, r.kind) {
-                (Period::Event, Kind::Event)
-                    if shortage.and_then(|n|n.stock).zip(targets.get(&r.item)).is_some_and(|(n,t)|n<*t) =>
-                {
-                    (0, "new_material")
-                }
+                (Period::Event, Kind::Event) if below_target => (0, "new_material"),
                 (Period::Event, Kind::Event) if shortage.is_some() => (1, "event_material"),
                 (Period::Event, Kind::Event) if r.orundum => (2, "event_orundum"),
                 (Period::Off, Kind::Chip) if shortage.is_some() => (0, "promotion_chip"),
@@ -365,8 +383,8 @@ pub fn plan(bytes: &[u8], period: Option<Period>) -> Result<Plan> {
         .collect();
     // Keep input route order on ties, just like the decision below.
     chip_queue.sort_by_key(|item| needs[item].priority);
-    let mut seen=BTreeSet::new();
-    chip_queue.retain(|item|seen.insert(item.clone()));
+    let mut seen = BTreeSet::new();
+    chip_queue.retain(|item| seen.insert(item.clone()));
     let decision = choose(period, &input.routes, &needs, &input.stock_targets, &review);
     Ok(Plan {
         period,

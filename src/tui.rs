@@ -4,7 +4,7 @@ use maa_harness::{
     activity::{MAX_ATTEMPTS, Status},
     agent::{Event as Step, Offline, Session},
     matching,
-    reserves::{self,Period,Plan},
+    reserves::{self, Period, Plan},
     tools::Scenario,
 };
 use ratatui::{
@@ -31,7 +31,7 @@ struct Screen {
     session: Session,
     selected: usize,
     box_index: Option<usize>,
-    farm:Option<Plan>,
+    farm: Option<Plan>,
     paused: bool,
 }
 
@@ -47,15 +47,18 @@ impl Screen {
             KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
             other => other,
         };
-        if let Some(plan)=&self.farm {
-            match code{
-                KeyCode::Esc | KeyCode::Char('p')=>self.farm=None,
-                KeyCode::Tab=>{
-                    let next=match plan.period{Period::Event=>Period::Off,Period::Off=>Period::Event};
-                    self.farm=Some(reserves::plan(reserves::DEMO,Some(next))?);
+        if let Some(plan) = &self.farm {
+            match code {
+                KeyCode::Esc | KeyCode::Char('p') => self.farm = None,
+                KeyCode::Tab => {
+                    let next = match plan.period {
+                        Period::Event => Period::Off,
+                        Period::Off => Period::Event,
+                    };
+                    self.farm = Some(reserves::plan(reserves::DEMO, Some(next))?);
                 }
-                KeyCode::Char('q')=>return Ok(false),
-                _=>{}
+                KeyCode::Char('q') => return Ok(false),
+                _ => {}
             }
             return Ok(true);
         }
@@ -72,9 +75,9 @@ impl Screen {
             return Ok(true);
         }
         match code {
-            KeyCode::Char('p')=>{
-                self.paused=true;
-                self.farm=Some(reserves::plan(reserves::DEMO,None)?);
+            KeyCode::Char('p') => {
+                self.paused = true;
+                self.farm = Some(reserves::plan(reserves::DEMO, None)?);
             }
             KeyCode::Char('b') => {
                 self.paused = true;
@@ -119,8 +122,8 @@ impl Screen {
             );
             return;
         }
-        if let Some(plan)=&self.farm{
-            draw_farm(f,plan);
+        if let Some(plan) = &self.farm {
+            draw_farm(f, plan);
             return;
         }
         if let Some(i) = self.box_index {
@@ -237,38 +240,96 @@ impl Screen {
     }
 }
 
-fn draw_farm(f:&mut Frame,plan:&Plan){
-    use crate::farm_report::{period,quantity,reason};
-    let [top,body,keys]=Layout::vertical([Length(3),Min(1),Length(2)]).areas(f.area());
-    let [left,right]=Layout::horizontal([Length(33),Min(1)]).areas(body);
-    let [goals,chips]=Layout::vertical([Min(10),Length(7)]).areas(left);
-    let stage=plan.decision.stage.as_deref().unwrap_or("暂不切换");
-    f.render_widget(Paragraph::new(vec![
-        Line::from(vec![" 养成储备   ".bold().fg(MINT),period(plan.period).bold(),format!("   /   {stage}   {}",reason(plan)).fg(GOLD)]),
-        Line::from(" 独立合成样本 · 只规划，不消耗资源").fg(DIM)
-    ]),top);
-    let mut rows=Vec::new();
-    for g in &plan.goals{
-        let goal=if g.baseline {"精二 20"}else{"作业专项"};
-        rows.push(Line::from(format!(" {}  E{} Lv{} → {goal}",g.name,quantity(g.elite),quantity(g.level))).fg(MINT));
-        let reason=if g.copilots.is_empty(){"长期储备".to_string()}else{format!("作业 {}",g.copilots.join(" / "))};
+fn draw_farm(f: &mut Frame, plan: &Plan) {
+    use crate::farm_report::{period, quantity, reason};
+    let [top, body, keys] = Layout::vertical([Length(3), Min(1), Length(2)]).areas(f.area());
+    let [left, right] = Layout::horizontal([Length(33), Min(1)]).areas(body);
+    let [goals, chips] = Layout::vertical([Min(10), Length(7)]).areas(left);
+    let stage = plan.decision.stage.as_deref().unwrap_or("暂不切换");
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from(vec![
+                " 养成储备   ".bold().fg(MINT),
+                period(plan.period).bold(),
+                format!("   /   {stage}   {}", reason(plan)).fg(GOLD),
+            ]),
+            Line::from(" 独立合成样本 · 只规划，不消耗资源").fg(DIM),
+        ]),
+        top,
+    );
+    let mut rows = Vec::new();
+    for g in &plan.goals {
+        let goal = if g.baseline {
+            "精二 20"
+        } else {
+            "作业专项"
+        };
+        rows.push(
+            Line::from(format!(
+                " {}  E{} Lv{} → {goal}",
+                g.name,
+                quantity(g.elite),
+                quantity(g.level)
+            ))
+            .fg(MINT),
+        );
+        let reason = if g.copilots.is_empty() {
+            "长期储备".to_string()
+        } else {
+            format!("作业 {}", g.copilots.join(" / "))
+        };
         rows.push(Line::from(format!("   {reason}")).fg(DIM));
     }
-    f.render_widget(Paragraph::new(rows).block(panel("备料顺序")),goals);
-    let queue:Vec<_>=plan.chip_queue.iter().map(|item|{
-        let n=&plan.needs[item];
-        Line::from(format!(" {} × {}  ·  {}",item,quantity(n.missing),n.first_for.as_deref().unwrap_or("?"))).fg(GOLD)
-    }).collect();
-    f.render_widget(Paragraph::new(queue).block(panel("无活动期补芯片")),chips);
-    let mut materials=vec![Line::from(" 材料             需求    库存    缺口").fg(DIM)];
-    for (item,n) in &plan.needs{
-        let tone=if plan.decision.item.as_ref()==Some(item){GOLD}else if n.missing==Some(0){DIM}else{MINT};
-        let name=if n.craft{format!("{item}*")}else{item.clone()};
-        let width=Line::from(name.as_str()).width();
-        materials.push(Line::from(format!(" {name}{}{:>8}{:>8}{:>8}"," ".repeat(13usize.saturating_sub(width)),n.required,quantity(n.stock),quantity(n.missing))).fg(tone));
+    f.render_widget(Paragraph::new(rows).block(panel("备料顺序")), goals);
+    let queue: Vec<_> = plan
+        .chip_queue
+        .iter()
+        .map(|item| {
+            let n = &plan.needs[item];
+            Line::from(format!(
+                " {} × {}  ·  {}",
+                item,
+                quantity(n.missing),
+                n.first_for.as_deref().unwrap_or("?")
+            ))
+            .fg(GOLD)
+        })
+        .collect();
+    f.render_widget(Paragraph::new(queue).block(panel("无活动期补芯片")), chips);
+    let mut materials = vec![Line::from(" 材料             需求    库存    缺口").fg(DIM)];
+    for (item, n) in &plan.needs {
+        let tone = if plan.decision.item.as_ref() == Some(item) {
+            GOLD
+        } else if n.missing == Some(0) {
+            DIM
+        } else {
+            MINT
+        };
+        let name = if n.craft {
+            format!("{item}*")
+        } else {
+            item.clone()
+        };
+        let width = Line::from(name.as_str()).width();
+        materials.push(
+            Line::from(format!(
+                " {name}{}{:>8}{:>8}{:>8}",
+                " ".repeat(13usize.saturating_sub(width)),
+                n.required,
+                quantity(n.stock),
+                quantity(n.missing)
+            ))
+            .fg(tone),
+        );
     }
-    f.render_widget(Paragraph::new(materials).block(panel("共享库存")),right);
-    f.render_widget(Paragraph::new(" Tab 切换时段   P / Esc 返回   Q 退出\n * 成品缺口已展开为合成原料，勿重复计算").fg(DIM),keys);
+    f.render_widget(Paragraph::new(materials).block(panel("共享库存")), right);
+    f.render_widget(
+        Paragraph::new(
+            " Tab 切换时段   P / Esc 返回   Q 退出\n * 成品缺口已展开为合成原料，勿重复计算",
+        )
+        .fg(DIM),
+        keys,
+    );
 }
 
 fn draw_box(f: &mut Frame, index: usize) {
@@ -433,21 +494,27 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn farm_preview_replans_without_advancing_the_simulation(){
-        let mut s=Screen::default();
+    fn farm_preview_replans_without_advancing_the_simulation() {
+        let mut s = Screen::default();
         s.tick().unwrap();
         s.key(KeyCode::Char('P')).unwrap();
         assert!(s.paused);
-        let mut terminal=Terminal::new(TestBackend::new(74,22)).unwrap();
-        for stage in ["PR-C-2","EV-8"]{
-            terminal.draw(|f|s.draw(f)).unwrap();
-            let text:String=terminal.backend().buffer().content().iter().map(|c|c.symbol()).collect();
+        let mut terminal = Terminal::new(TestBackend::new(74, 22)).unwrap();
+        for stage in ["PR-C-2", "EV-8"] {
+            terminal.draw(|f| s.draw(f)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
             assert!(text.contains(stage));
             s.key(KeyCode::Tab).unwrap();
         }
         s.key(KeyCode::Esc).unwrap();
         assert!(s.farm.is_none());
-        assert_eq!(s.session.events.len(),1);
+        assert_eq!(s.session.events.len(), 1);
     }
 
     #[test]
