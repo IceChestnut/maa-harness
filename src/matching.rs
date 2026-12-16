@@ -1,12 +1,12 @@
 //! Offline Box and copilot analysis. A recommendation never authorizes a game action.
 use crate::Result;
 mod training;
-pub use training::Training;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
 };
+pub use training::Training;
 
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const DEMO: &[u8] = include_bytes!("../examples/box/demo.json");
@@ -82,7 +82,7 @@ pub enum Status {
     Blocked,
 }
 
-#[derive(Clone,Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Gap {
     pub field: String,
     pub actual: Option<String>,
@@ -201,6 +201,7 @@ pub struct Assessment {
     pub status: Status,
     pub team: Vec<String>,
     pub slots: Vec<Vec<Choice>>,
+    pub slot_conflict: bool,
 }
 
 impl Assessment {
@@ -221,8 +222,11 @@ impl Assessment {
         } else {
             (Status::Blocked, Vec::new())
         };
+        let slot_conflict = status == Status::Blocked
+            && slots.iter().all(|slot|slot.iter().any(Choice::possible));
         Self {
             id: plan.id,
+            slot_conflict,
             stage: plan.stage,
             rating: plan.rating,
             status,
@@ -235,14 +239,20 @@ impl Assessment {
 #[derive(Serialize)]
 pub struct Report {
     pub plans: Vec<Assessment>,
-    pub shortlist:BTreeMap<String,Vec<String>>,
-    pub training:Vec<Training>,
+    pub shortlist: BTreeMap<String, Vec<String>>,
+    pub training: Vec<Training>,
 }
 
-pub const LIMIT:usize=3;
+pub const LIMIT: usize = 3;
+
+pub fn demo() -> &'static Report {
+    static REPORT: std::sync::LazyLock<Report> = std::sync::LazyLock::new(||
+        analyze(DEMO,&[]).expect("invalid built-in Box example"));
+    &REPORT
+}
 
 impl Report {
-    pub fn ready<'a>(&'a self, stage: &'a str) -> impl Iterator<Item = &'a Assessment> {
+    pub fn ready<'a>(&'a self, stage: &str) -> impl Iterator<Item = &'a Assessment> {
         self.plans
             .iter()
             .filter(move |p| p.stage == stage && p.status == Status::Ready)
@@ -286,11 +296,17 @@ pub fn analyze(bytes: &[u8], excluded: &[String]) -> Result<Report> {
             &b.id,
         ))
     });
-    let mut shortlist:BTreeMap<String,Vec<String>>=BTreeMap::new();
+    let mut shortlist: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for plan in &plans {
-        let ids=shortlist.entry(plan.stage.clone()).or_default();
-        if plan.status==Status::Ready && ids.len()<LIMIT {ids.push(plan.id.clone());}
+        let ids = shortlist.entry(plan.stage.clone()).or_default();
+        if plan.status == Status::Ready && ids.len() < LIMIT {
+            ids.push(plan.id.clone());
+        }
     }
-    let training=training::rank(&plans);
-    Ok(Report { plans,shortlist,training })
+    let training = training::rank(&plans);
+    Ok(Report {
+        plans,
+        shortlist,
+        training,
+    })
 }

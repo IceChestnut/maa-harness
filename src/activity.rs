@@ -80,7 +80,7 @@ impl Activity {
                 || s.attempts != s.tried_copilots.len()
                 || s.attempts > MAX_ATTEMPTS
                 || s.tried_copilots.iter().enumerate().any(|(i, id)| {
-                    !candidate_ids(code).contains(&id.as_str())
+                    !crate::matching::demo().ready(code).any(|p| &p.id==id)
                         || s.tried_copilots[..i].contains(id)
                 })
             {
@@ -96,14 +96,6 @@ impl Activity {
             unlocked = s.status == Status::Cleared3star;
         }
         !self.daily_config_switched || unlocked
-    }
-}
-
-pub fn candidate_ids(code: &str) -> &'static [&'static str] {
-    match code {
-        "EV-1" => &["10001", "10002", "10003"],
-        "EV-2" => &["20001", "20002", "20003"],
-        _ => &[],
     }
 }
 
