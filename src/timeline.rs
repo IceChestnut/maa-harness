@@ -1,4 +1,6 @@
 //! Replay an explicitly scheduled, read-only sequence of P-06 observations.
+mod sanity;
+pub use sanity::Sanity;
 use crate::{
     Result,
     clock::{Clock, VirtualClock},
@@ -18,6 +20,7 @@ struct Scenario {
     days: u8,
     logins: Vec<String>,
     snapshot: Option<Snapshot>,
+    sanity: Option<sanity::Initial>,
     #[serde(default)]
     changes: Vec<Change>,
 }
@@ -31,6 +34,10 @@ pub struct Change {
     pub period: Option<Period>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inventory: BTreeMap<String, u32>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    pub drops:BTreeMap<String,u32>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub spent:Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub open: BTreeMap<String, bool>,
 }
@@ -49,8 +56,10 @@ pub struct Tick {
     pub change: Option<Change>,
     pub decision: Option<Decision>,
     pub pending_chip_types: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_hint: Option<String>,
     #[serde(skip_serializing_if="Option::is_none")]
-    pub review_hint:Option<String>,
+    pub sanity:Option<Sanity>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +69,8 @@ pub struct Timeline {
     pub days: u8,
     pub login_count: usize,
     pub ticks: Vec<Tick>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub sanity:Option<Sanity>,
 }
 
 fn timestamp(raw: &str) -> Result<OffsetDateTime> {
@@ -105,12 +116,17 @@ fn schedule(
         }
     }
     for change in changes {
-        if change.period.is_none() && change.inventory.is_empty() && change.open.is_empty() {
+        if change.period.is_none() && change.inventory.is_empty() && change.open.is_empty()
+            && change.spent.is_none() && change.drops.is_empty(){
             return Err("环境变化不能为空".into());
+        }
+        if change.spent==Some(0) || change.drops.iter().any(|(item,n)|*n==0 || change.inventory.contains_key(item)){
+            return Err("消耗和掉落必须为正数，同一物品不可同时覆盖和增量更新".into());
         }
         if !change
             .inventory
             .keys()
+            .chain(change.drops.keys())
             .chain(change.open.keys())
             .all(|k| label(k))
         {
@@ -149,6 +165,7 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
         .checked_add(Duration::days(i64::from(days)))
         .ok_or("结束日期溢出")?;
     let queue = schedule(start, days, input.logins, input.changes)?;
+    let mut meter=input.sanity.map(Sanity::start).transpose()?;
     let mut planner = Planner::new(match input.snapshot {
         Some(snapshot) => snapshot,
         None => serde_json::from_slice(reserves::DEMO)?,
@@ -161,13 +178,24 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
         if at >= end {
             break;
         }
+        let previous=clock.now_ms();
         clock.advance_to(epoch_ms(at))?;
+        if let Some(s)=&mut meter{
+            s.advance((clock.now_ms()-previous)/60_000);
+        }
         // Same-instant changes are a single observation, applied before the one decision.
         if let Some(change) = &wake.change {
+            if let Some(points)=change.spent {
+                meter.as_mut().ok_or("缺少初始理智，无法扣除消耗")?.spend(points)?;
+            }
             if let Some(period) = change.period {
                 planner.period = period;
             }
             planner.inventory.extend(change.inventory.clone());
+            for (item,delta) in &change.drops{
+                let value=planner.inventory.get_mut(item).ok_or_else(||format!("掉落物缺少初始库存 {item}"))?;
+                *value=value.checked_add(*delta).ok_or("掉落使库存溢出")?;
+            }
             for (stage, &open) in &change.open {
                 planner.set_open(stage, open)?;
             }
@@ -183,10 +211,14 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
             elapsed_minutes: (clock.now_ms() - epoch_ms(start)) / 60_000,
             period: planner.period,
             change: wake.change,
-            pending_chip_types:forecast.as_ref().map(|f|f.chip_queue.len()),
-            review_hint:forecast.as_ref().and_then(|f|f.review.first().cloned()),
-            decision:forecast.map(|f|f.decision),
+            pending_chip_types: forecast.as_ref().map(|f| f.chip_queue.len()),
+            review_hint: forecast.as_ref().and_then(|f| f.review.first().cloned()),
+            decision: forecast.map(|f| f.decision),
+            sanity:meter.clone(),
         });
+    }
+    if let Some(s)=&mut meter{
+        s.advance((epoch_ms(end)-clock.now_ms())/60_000);
     }
     Ok(Timeline {
         start: start.format(&Rfc3339)?,
@@ -194,5 +226,6 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
         days,
         login_count,
         ticks,
+        sanity:meter,
     })
 }

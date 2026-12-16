@@ -34,7 +34,7 @@ struct Screen {
     selected: usize,
     box_index: Option<usize>,
     farm: Option<Plan>,
-    history:Option<history::History>,
+    history: Option<history::History>,
     paused: bool,
 }
 
@@ -50,13 +50,13 @@ impl Screen {
             KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
             other => other,
         };
-        if let Some(history)=&mut self.history{
+        if let Some(history) = &mut self.history {
             match code {
-                KeyCode::Char('q')=>return Ok(false),
-                KeyCode::Char('t')|KeyCode::Esc=>self.history=None,
-                _=>history.navigate(code),
+                KeyCode::Char('q') => return Ok(false),
+                KeyCode::Char('t') | KeyCode::Esc => self.history = None,
+                _ => history.navigate(code),
             }
-            return Ok(true)
+            return Ok(true);
         }
         if let Some(plan) = &self.farm {
             match code {
@@ -86,9 +86,9 @@ impl Screen {
             return Ok(true);
         }
         match code {
-            KeyCode::Char('t')=>{
-                self.paused=true;
-                self.history=Some(history::History::demo()?);
+            KeyCode::Char('t') => {
+                self.paused = true;
+                self.history = Some(history::History::demo()?);
             }
             KeyCode::Char('p') => {
                 self.paused = true;
@@ -137,7 +137,7 @@ impl Screen {
             );
             return;
         }
-        if let Some(history)=&self.history{
+        if let Some(history) = &self.history {
             history.draw(f);
             return;
         }
@@ -513,21 +513,31 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn timeline_navigation_preserves_the_paused_session(){
-        let mut s=Screen::default();
+    fn timeline_navigation_preserves_the_paused_session() {
+        let mut s = Screen::default();
         s.tick().unwrap();
         s.key(KeyCode::Char('T')).unwrap();
         assert!(s.paused);
-        let mut term=Terminal::new(TestBackend::new(74,22)).unwrap();
-        for (key,expected) in [(KeyCode::Down,"EV-8"),(KeyCode::End,"1-7"),(KeyCode::Home,"04:00")]{
+        let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
+        for (key, expected) in [
+            (KeyCode::Down, "EV-8"),
+            (KeyCode::End, "1-7"),
+            (KeyCode::Home, "04:00"),
+        ] {
             s.key(key).unwrap();
-            term.draw(|f|s.draw(f)).unwrap();
-            let text:String=term.backend().buffer().content().iter().map(|c|c.symbol()).collect();
+            term.draw(|f| s.draw(f)).unwrap();
+            let text: String = term
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
             assert!(text.contains(expected));
         }
         assert!(s.key(KeyCode::Esc).unwrap());
         assert!(s.history.is_none());
-        assert_eq!(s.session.events.len(),1);
+        assert_eq!(s.session.events.len(), 1);
     }
 
     #[test]

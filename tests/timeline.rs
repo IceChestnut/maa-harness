@@ -75,9 +75,14 @@ fn t6_temporarily_uses_one_seven_then_resumes_chip_reserves() {
         .filter_map(|t| t["decision"]["stage"].as_str())
         .collect();
     assert_eq!(stages.len(), 21);
-    let visits:Vec<_>=full["ticks"].as_array().unwrap().iter().filter(|t|!t["decision"].is_null()).collect();
-    assert_eq!(visits[4]["pending_chip_types"],2);
-    assert_eq!(visits[9]["pending_chip_types"],0);
+    let visits: Vec<_> = full["ticks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| !t["decision"].is_null())
+        .collect();
+    assert_eq!(visits[4]["pending_chip_types"], 2);
+    assert_eq!(visits[9]["pending_chip_types"], 0);
     assert_eq!(
         &stages[..10],
         &[
@@ -92,7 +97,12 @@ fn t6_temporarily_uses_one_seven_then_resumes_chip_reserves() {
     v["snapshot"] = snapshot;
     let out = run(v);
     assert_eq!(out["ticks"][1]["decision"]["reason"], "needs_review");
-    assert!(out["ticks"][1]["review_hint"].as_str().unwrap().contains("晶簇样本"));
+    assert!(
+        out["ticks"][1]["review_hint"]
+            .as_str()
+            .unwrap()
+            .contains("晶簇样本")
+    );
     assert_eq!(out["ticks"][2]["decision"]["stage"], "EV-7");
 }
 
