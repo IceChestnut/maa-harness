@@ -96,7 +96,7 @@ impl History {
             ))
             .fg(DIM),
         ];
-        if let Some(s)=&tick.sanity{
+        if let Some(s) = &tick.sanity {
             lines.push(Line::from(crate::replay::sanity_line(s)).fg(MINT));
         }
         lines.push(Line::from(""));
@@ -105,8 +105,12 @@ impl History {
             if let Some(p) = c.period {
                 lines.push(Line::from(format!("切换至{}", period(p))));
             }
-            if let Some(n)=c.spent {lines.push(Line::from(format!("理智消耗 {n}")));}
-            for (item,n) in &c.drops{lines.push(Line::from(format!("{item} 入库 +{n}")));}
+            if let Some(n) = c.spent {
+                lines.push(Line::from(format!("理智消耗 {n}")));
+            }
+            for (item, n) in &c.drops {
+                lines.push(Line::from(format!("{item} 入库 +{n}")));
+            }
             for (item, n) in &c.inventory {
                 lines.push(Line::from(format!("{item} 库存更新为 {n}")));
             }
