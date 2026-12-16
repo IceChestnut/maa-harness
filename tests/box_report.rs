@@ -1,6 +1,21 @@
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
+#[test]
+fn b5_recommendations_change_when_a_single_requirement_is_met(){
+    let mut data:Value=serde_json::from_str(include_str!("../examples/box/demo.json")).unwrap();
+    data["operators"][2]["mastery"]["S3"]=json!(3);
+    let updated=report(&[],Some(&data));
+    assert_eq!(updated["shortlist"]["EV-1"][0],"10005");
+    let gains=updated["training"].as_array().unwrap().iter().find(|op|op["name"]=="远灯").unwrap();
+    assert_eq!(gains["unlocks"].as_array().unwrap().len(),1);
+    assert_eq!(gains["unlocks"][0]["id"],"20004");
+    data["operators"][2]["level"]=json!(60);
+    let trained=report(&[],Some(&data));
+    assert_eq!(trained["shortlist"]["EV-2"][0],"20004");
+    assert!(trained["training"].as_array().unwrap().iter().all(|op|op["name"]!="远灯"));
+}
+
 fn report(args: &[&str], input: Option<&Value>) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_maa-harness"));

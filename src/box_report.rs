@@ -69,7 +69,7 @@ pub fn describe(gaps: &[Gap]) -> String {
         .join("，")
 }
 
-pub fn status(status:Status)->&'static str {
+pub fn status(status: Status) -> &'static str {
     match status {
         Status::Ready => "可用",
         Status::Unknown => "待核实",
@@ -108,6 +108,9 @@ fn print_report(report: &Report) {
         for (i, slot) in plan.slots.iter().enumerate() {
             for choice in slot {
                 if choice.gaps.is_empty() {
+                    if plan.slot_conflict {
+                        println!("    位置 {} · {}  符合要求", i+1, choice.name);
+                    }
                     continue;
                 }
                 if plan.status == Status::Unknown && choice.name != plan.team[i] {

@@ -222,8 +222,8 @@ impl Assessment {
         } else {
             (Status::Blocked, Vec::new())
         };
-        let slot_conflict = status == Status::Blocked
-            && slots.iter().all(|slot|slot.iter().any(Choice::possible));
+        let slot_conflict =
+            status == Status::Blocked && slots.iter().all(|slot| slot.iter().any(Choice::possible));
         Self {
             id: plan.id,
             slot_conflict,
@@ -246,8 +246,8 @@ pub struct Report {
 pub const LIMIT: usize = 3;
 
 pub fn demo() -> &'static Report {
-    static REPORT: std::sync::LazyLock<Report> = std::sync::LazyLock::new(||
-        analyze(DEMO,&[]).expect("invalid built-in Box example"));
+    static REPORT: std::sync::LazyLock<Report> =
+        std::sync::LazyLock::new(|| analyze(DEMO, &[]).expect("invalid built-in Box example"));
     &REPORT
 }
 

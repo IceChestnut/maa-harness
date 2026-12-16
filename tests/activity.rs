@@ -90,31 +90,49 @@ fn b7_dry_run_uses_verified_teams_and_refills_after_failure() {
     let root = tempfile::tempdir().unwrap();
     let result = run(root.path(), &[], 0);
     let log = fs::read_to_string(root.path().join(result["trace"].as_str().unwrap())).unwrap();
-    let fetches: Vec<Value> = log.lines()
+    let fetches: Vec<Value> = log
+        .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|e|e["tool_name"]=="fetch_copilots")
-        .map(|e|e["result_summary"]["copilots"].clone())
+        .filter(|e| e["tool_name"] == "fetch_copilots")
+        .map(|e| e["result_summary"]["copilots"].clone())
         .collect();
-    assert_eq!(fetches[0][0]["team"],serde_json::json!(["星砂","青岚"]));
-    assert_eq!(fetches[0][0]["rating"],96);
-    let ids:Vec<_>=fetches[1].as_array().unwrap().iter().map(|p|p["id"].as_str().unwrap()).collect();
-    assert_eq!(ids,["10002","10003","10004"]);
-    assert_eq!(fetches[2][0]["team"],serde_json::json!(["青岚"]));
+    assert_eq!(fetches[0][0]["team"], serde_json::json!(["星砂", "青岚"]));
+    assert_eq!(fetches[0][0]["rating"], 96);
+    let ids: Vec<_> = fetches[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["10002", "10003", "10004"]);
+    assert_eq!(fetches[2][0]["team"], serde_json::json!(["青岚"]));
 }
 
 #[test]
 fn b7_exclusions_never_authorize_uncertain_or_blocked_plans() {
-    use maa_harness::tools::{Call,Sandbox};
+    use maa_harness::tools::{Call, Sandbox};
     use serde_json::json;
-    let mut game=Sandbox::default();
-    game.execute(&Call::new("detect_active_event",json!({}))).unwrap();
-    game.execute(&Call::new("fetch_copilots",json!({"stage_code":"EV-1","exclude_ids":["10001"]}))).unwrap();
-    for id in ["10001","10005","10006","10007","20001"]{
-        let call=Call::new("run_maa_copilot",json!({"stage_code":"EV-1","copilot_id":id,"use_stone":false}));
+    let mut game = Sandbox::default();
+    game.execute(&Call::new("detect_active_event", json!({})))
+        .unwrap();
+    game.execute(&Call::new(
+        "fetch_copilots",
+        json!({"stage_code":"EV-1","exclude_ids":["10001"]}),
+    ))
+    .unwrap();
+    for id in ["10001", "10005", "10006", "10007", "20001"] {
+        let call = Call::new(
+            "run_maa_copilot",
+            json!({"stage_code":"EV-1","copilot_id":id,"use_stone":false}),
+        );
         assert!(game.execute(&call).is_err());
     }
-    assert_eq!(game.state.stages["EV-1"].attempts,0);
-    game.execute(&Call::new("fetch_copilots",json!({"stage_code":"EV-1","exclude_ids":["10001","10002","10003","10004"]}))).unwrap();
-    assert_eq!(game.stop,Some("no_match"));
+    assert_eq!(game.state.stages["EV-1"].attempts, 0);
+    game.execute(&Call::new(
+        "fetch_copilots",
+        json!({"stage_code":"EV-1","exclude_ids":["10001","10002","10003","10004"]}),
+    ))
+    .unwrap();
+    assert_eq!(game.stop, Some("no_match"));
     assert!(game.candidates.is_empty());
 }

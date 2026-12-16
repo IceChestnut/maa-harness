@@ -57,6 +57,38 @@ fn b2_reassigns_early_choices_and_never_double_books() {
 }
 
 #[test]
+fn b2_all_three_by_three_squads_agree_with_exhaustive_search() {
+    // Seven nonempty subsets per slot, six possible complete assignments.
+    let names=["A","B","C"];
+    let permutations=[[1,2,4],[1,4,2],[2,1,4],[2,4,1],[4,1,2],[4,2,1]];
+    for first in 1..8 {
+        for second in 1..8 {
+            for third in 1..8 {
+                let masks=[first,second,third];
+                let possible=permutations.iter().any(|assignment| {
+                    masks.iter().zip(assignment).all(|(mask,bit)|mask & bit !=0)
+                });
+                let slots=masks.map(|mask|names.iter().enumerate()
+                    .filter(|(i,_)|mask & (1<<i)!=0)
+                    .map(|(_,name)|json!({"name":name})).collect::<Vec<_>>());
+                let mut v=input(json!(slots));
+                v["operators"][2]["owned"]=json!(true);
+                let result=analyze(&serde_json::to_vec(&v).unwrap(),&[]).unwrap();
+                let plan=&result.plans[0];
+                assert_eq!(plan.status==Status::Ready,possible,"{masks:?}");
+                assert_eq!(plan.slot_conflict,!possible);
+                if possible {
+                    assert_eq!(plan.team.iter().collect::<std::collections::BTreeSet<_>>().len(),3);
+                    for (slot,name) in plan.slots.iter().zip(&plan.team){
+                        assert!(slot.iter().any(|c| &c.name==name));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn b3_known_assignment_precedes_unknown_and_impossible_stays_blocked() {
     assert_eq!(
         evaluate(json!([[{"name":"D"},{"name":"A"}]])),

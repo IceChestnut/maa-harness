@@ -80,7 +80,7 @@ impl Activity {
                 || s.attempts != s.tried_copilots.len()
                 || s.attempts > MAX_ATTEMPTS
                 || s.tried_copilots.iter().enumerate().any(|(i, id)| {
-                    !crate::matching::demo().ready(code).any(|p| &p.id==id)
+                    !crate::matching::demo().ready(code).any(|p| &p.id == id)
                         || s.tried_copilots[..i].contains(id)
                 })
             {
