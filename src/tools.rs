@@ -1,4 +1,5 @@
-use crate::activity::{Activity, MAX_ATTEMPTS, STAGES, Status, candidate_ids};
+use crate::activity::{Activity, MAX_ATTEMPTS, STAGES, Status};
+use crate::matching;
 use crate::switch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -101,17 +102,22 @@ impl Sandbox {
             } => {
                 self.require_current(&stage_code)?;
                 let tried = &self.state.stages[&stage_code].tried_copilots;
-                self.candidates = candidate_ids(&stage_code)
-                    .iter()
-                    .copied()
-                    .filter(|id| !tried.iter().chain(&exclude_ids).any(|s| s.as_str() == *id))
+                let plans: Vec<_> = matching::demo()
+                    .ready(&stage_code)
+                    .filter(|p| !tried.contains(&p.id) && !exclude_ids.contains(&p.id))
+                    .take(matching::LIMIT)
                     .collect();
-                let list: Vec<_> = self
-                    .candidates
+                self.candidates = plans.iter().map(|p| p.id.as_str()).collect();
+                if plans.is_empty() {
+                    self.stop = Some("no_match");
+                    return Ok(json!({"copilots":[],"outcome":"no_match"}));
+                }
+                let list: Vec<_> = plans
                     .iter()
-                    .map(|id| {
+                    .map(|p| {
                         json!({
-                            "id": id, "title":format!("{stage_code} · {id}"), "missing_operators":[]
+                            "id":p.id, "title":format!("{stage_code} · {}",p.id),
+                            "rating":p.rating, "team":p.team,"missing_operators":[]
                         })
                     })
                     .collect();
@@ -129,6 +135,9 @@ impl Sandbox {
                 let stage = self.state.stages.get_mut(&stage_code).unwrap();
                 if stage.tried_copilots.contains(&copilot_id)
                     || !self.candidates.contains(&copilot_id.as_str())
+                    || !matching::demo()
+                        .ready(&stage_code)
+                        .any(|p| p.id == copilot_id)
                 {
                     return Err("fetch an untried copilot for this stage");
                 }

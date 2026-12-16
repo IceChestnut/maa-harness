@@ -3,6 +3,7 @@ use maa_harness::{
     Result,
     activity::{MAX_ATTEMPTS, Status},
     agent::{Event as Step, Offline, Session},
+    matching,
     tools::Scenario,
 };
 use ratatui::{
@@ -28,6 +29,7 @@ const DIM: Color = Color::Rgb(143, 163, 188);
 struct Screen {
     session: Session,
     selected: usize,
+    box_index: Option<usize>,
     paused: bool,
 }
 
@@ -39,7 +41,27 @@ impl Screen {
     }
 
     fn key(&mut self, code: KeyCode) -> Result<bool> {
+        let code = match code {
+            KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+            other => other,
+        };
+        if let Some(i) = self.box_index {
+            match code {
+                KeyCode::Esc | KeyCode::Char('b') => self.box_index = None,
+                KeyCode::Up => self.box_index = Some(i.saturating_sub(1)),
+                KeyCode::Down => {
+                    self.box_index = Some((i + 1).min(matching::demo().plans.len() - 1))
+                }
+                KeyCode::Char('q') => return Ok(false),
+                _ => {}
+            }
+            return Ok(true);
+        }
         match code {
+            KeyCode::Char('b') => {
+                self.paused = true;
+                self.box_index = Some(0);
+            }
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
             KeyCode::Char(key @ ('1' | '2' | '3' | 'r')) => {
                 let scenario = match key {
@@ -77,6 +99,10 @@ impl Screen {
                 Paragraph::new("请放大终端至 74 × 22 以上 · Q 退出").wrap(Wrap::default()),
                 area,
             );
+            return;
+        }
+        if let Some(i) = self.box_index {
+            draw_box(f, i);
             return;
         }
         let [top, body, keys] = Layout::vertical([Length(2), Min(1), Length(2)]).areas(area);
@@ -152,7 +178,27 @@ impl Screen {
             details.push(Line::from(e.arguments.to_string()));
             details.push(Line::from(" "));
             details.push(Line::from(" 工具结果").fg(DIM));
-            details.push(Line::from(e.result_summary.to_string()).fg(color));
+            if let Some(plans) = e.result_summary["copilots"].as_array() {
+                for p in plans {
+                    let team: Vec<_> = p["team"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .collect();
+                    details.push(
+                        Line::from(format!(
+                            " {}  {} 分  {}",
+                            p["id"].as_str().unwrap_or("?"),
+                            p["rating"],
+                            team.join(" + ")
+                        ))
+                        .fg(color),
+                    );
+                }
+            } else {
+                details.push(Line::from(e.result_summary.to_string()).fg(color));
+            }
         } else {
             details.push(Line::from("正在准备活动数据…"));
         }
@@ -163,10 +209,106 @@ impl Screen {
             right,
         );
         f.render_widget(
-            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
+            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败   B 阵容与养成\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
             keys,
         );
     }
+}
+
+fn draw_box(f: &mut Frame, index: usize) {
+    use crate::box_report::{describe, status};
+    use matching::Status as Fit;
+    let report = matching::demo();
+    let [header, body, keys] = Layout::vertical([Length(2), Min(1), Length(2)]).areas(f.area());
+    let [left, right] = Layout::horizontal([Length(31), Min(1)]).areas(body);
+    let [slots, training] = Layout::vertical([Min(8), Length(10)]).areas(right);
+    f.render_widget(
+        Line::from(vec![
+            " MAA HARNESS  ".bold().fg(MINT),
+            "BOX   /   合成样本   ·   演练已暂停".fg(DIM),
+        ]),
+        header,
+    );
+    let rows: Vec<_> = report
+        .plans
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let label = Line::from(format!(
+                " {}  {}  {:>3}  {}",
+                p.stage,
+                p.id,
+                p.rating,
+                status(p.status)
+            ));
+            if i == index {
+                label.black().bg(MINT).bold()
+            } else {
+                label.fg(match p.status {
+                    Fit::Ready => MINT,
+                    Fit::Unknown => GOLD,
+                    Fit::Blocked => DIM,
+                })
+            }
+        })
+        .collect();
+    f.render_widget(
+        Paragraph::new(rows).block(panel("关卡   作业   分   匹配")),
+        left,
+    );
+    let p = &report.plans[index];
+    let mut details = Vec::new();
+    for (i, slot) in p.slots.iter().enumerate() {
+        for c in slot {
+            let selected = p.team.get(i) == Some(&c.name);
+            let (note, tone) = if !c.gaps.is_empty() {
+                (describe(&c.gaps), GOLD)
+            } else if selected {
+                ("选用".into(), MINT)
+            } else {
+                ("符合要求".into(), DIM)
+            };
+            details.push(Line::from(format!(" {}  {}   {note}", i + 1, c.name)).fg(tone));
+        }
+    }
+    if p.slot_conflict {
+        details.push(Line::from("位置冲突 · 同一干员不能重复上阵").fg(GOLD));
+    }
+    f.render_widget(
+        Paragraph::new(details)
+            .wrap(Wrap { trim: false })
+            .block(panel(&format!("{} · 位置与候选", p.id))),
+        slots,
+    );
+    let mut gains = Vec::new();
+    for t in &report.training {
+        gains.push(
+            Line::from(format!(
+                " {}   +{} 份作业   {} 关",
+                t.name,
+                t.unlocks.len(),
+                t.stages.len()
+            ))
+            .fg(MINT)
+            .bold(),
+        );
+        for u in &t.unlocks {
+            gains.push(Line::from(format!(
+                "   {}  {}  {}",
+                u.stage,
+                u.id,
+                describe(&u.gaps)
+            )));
+        }
+    }
+    f.render_widget(Paragraph::new(gains).block(panel("单人养成收益")), training);
+    f.render_widget(
+        Paragraph::new(
+            " ↑↓ 查看作业   B / Esc 返回   Q 退出\n ? 表示资料未知，待核实的作业不会执行",
+        )
+        .fg(DIM),
+        keys,
+    );
 }
 
 fn explain(step: &Step) -> (&'static str, Color) {
@@ -233,6 +375,30 @@ pub fn show() -> Result<()> {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn box_view_pauses_and_preserves_playback() {
+        let mut s = Screen::default();
+        s.tick().unwrap();
+        s.key(KeyCode::Char('b')).unwrap();
+        assert!(s.paused);
+        let mut t = Terminal::new(TestBackend::new(74, 22)).unwrap();
+        t.draw(|f| s.draw(f)).unwrap();
+        let text: String = t
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("10006"));
+        assert!(text.contains("20004"));
+        s.key(KeyCode::Down).unwrap();
+        assert_eq!(s.box_index, Some(1));
+        assert!(s.key(KeyCode::Esc).unwrap());
+        assert_eq!(s.box_index, None);
+        assert_eq!(s.session.events.len(), 1);
+    }
 
     #[test]
     fn scenarios_do_not_share_progress() {
