@@ -1,5 +1,5 @@
 //! Replay an explicitly scheduled, read-only sequence of P-06 observations.
-mod agenda;
+pub mod agenda;
 mod calendar;
 mod sanity;
 use crate::{
@@ -8,8 +8,8 @@ use crate::{
     matching::{MAX_BYTES, label},
     reserves::{self, Decision, Period, Planner, Snapshot},
 };
-pub use calendar::Day;
 pub use agenda::Agenda;
+pub use calendar::Day;
 pub use sanity::Sanity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,16 +189,20 @@ fn advance(clock: &mut VirtualClock, meter: &mut Option<Sanity>, at: OffsetDateT
 }
 
 pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
-    replay(bytes,days_override,None)
+    replay(bytes, days_override, None)
 }
 
-pub fn plan_days(bytes:&[u8],days_override:Option<u8>)->Result<Agenda>{
-    let mut agenda=Agenda::default();
-    replay(bytes,days_override,Some(&mut agenda))?;
+pub fn plan_days(bytes: &[u8], days_override: Option<u8>) -> Result<Agenda> {
+    let mut agenda = Agenda::default();
+    replay(bytes, days_override, Some(&mut agenda))?;
     Ok(agenda)
 }
 
-fn replay(bytes:&[u8],days_override:Option<u8>,mut agenda:Option<&mut Agenda>)->Result<Timeline>{
+fn replay(
+    bytes: &[u8],
+    days_override: Option<u8>,
+    mut agenda: Option<&mut Agenda>,
+) -> Result<Timeline> {
     if bytes.len() > MAX_BYTES {
         return Err("输入超过 2 MiB".into());
     }
@@ -212,7 +216,7 @@ fn replay(bytes:&[u8],days_override:Option<u8>,mut agenda:Option<&mut Agenda>)->
         .checked_add(Duration::days(i64::from(days)))
         .ok_or("结束日期溢出")?;
     let mut queue = schedule(start, days, input.logins, input.changes)?;
-    if agenda.is_some(){
+    if agenda.is_some() {
         queue.entry(start).or_default();
     }
     let mut meter = input.sanity.map(Sanity::start).transpose()?;
@@ -259,8 +263,11 @@ fn replay(bytes:&[u8],days_override:Option<u8>,mut agenda:Option<&mut Agenda>)->
         if let Some(period) = day.as_ref().and_then(Day::period) {
             planner.period = period;
         }
-        let stock_changed=at==start || wake.change.as_ref().is_some_and(|change|
-            !change.inventory.is_empty() || !change.drops.is_empty());
+        let stock_changed = at == start
+            || wake
+                .change
+                .as_ref()
+                .is_some_and(|change| !change.inventory.is_empty() || !change.drops.is_empty());
         let forecast = if wake.login || (agenda.is_some() && stock_changed) {
             Some(planner.forecast(|kind, stage| {
                 calendar
@@ -271,18 +278,20 @@ fn replay(bytes:&[u8],days_override:Option<u8>,mut agenda:Option<&mut Agenda>)->
         } else {
             None
         };
-        if let Some(tracker)=&mut agenda {
-            if let Some(f)=forecast {
-                let when=at.format(&Rfc3339)?;
-                if stock_changed{tracker.observe(&when,&planner,&f);}
-                if wake.login{
-                    let date=day.map_or_else(||at.date().to_string(),|d|d.game_date);
-                    tracker.schedule(date,when,f.decision);
+        if let Some(tracker) = &mut agenda {
+            if let Some(f) = forecast {
+                let when = at.format(&Rfc3339)?;
+                if stock_changed {
+                    tracker.observe(&when, &planner, &f);
+                }
+                if wake.login {
+                    let date = day.map_or_else(|| at.date().to_string(), |d| d.game_date);
+                    tracker.schedule(date, when, f.decision);
                 }
             }
             continue;
         }
-        login_count+=usize::from(wake.login);
+        login_count += usize::from(wake.login);
         ticks.push(Tick {
             at: at.format(&Rfc3339)?,
             elapsed_minutes: (clock.now_ms() - epoch_ms(start)) / 60_000,

@@ -513,6 +513,26 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
+    fn task_view_preserves_timeline_selection() {
+        let mut s=Screen::default();
+        let mut term=Terminal::new(TestBackend::new(74,22)).unwrap();
+        for (key,expected) in [
+            (KeyCode::Char('t'),"每日刷新"),
+            (KeyCode::End,"1-7"),
+            (KeyCode::Tab,"缺口变化"),
+            (KeyCode::Down,"期末缺口"),
+            (KeyCode::Tab,"1-7")
+        ]{
+            s.key(key).unwrap();
+            term.draw(|f|s.draw(f)).unwrap();
+            let body:String=term.backend().buffer().content().iter().map(|c|c.symbol().trim()).collect();
+            assert!(body.contains(expected),"{body}");
+        }
+        assert!(s.paused);
+        assert!(s.session.events.is_empty());
+    }
+
+    #[test]
     fn timeline_navigation_preserves_the_paused_session() {
         let mut s = Screen::default();
         s.tick().unwrap();

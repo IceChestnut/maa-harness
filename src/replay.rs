@@ -70,9 +70,13 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<ExitCode> {
     } else {
         timeline::DEMO
     };
-    if plan{
-        let agenda=timeline::plan_days(bytes,days)?;
-        if json {println!("{}",serde_json::to_string(&agenda)?);}else{print_agenda(&agenda);}
+    if plan {
+        let agenda = timeline::plan_days(bytes, days)?;
+        if json {
+            println!("{}", serde_json::to_string(&agenda)?);
+        } else {
+            print_agenda(&agenda);
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let report = timeline::simulate(bytes, days)?;
@@ -135,23 +139,54 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn print_agenda(agenda:&timeline::Agenda){
-    println!("离线任务计划 · {} 个游戏日 · {} 次上线",agenda.days.len(),agenda.login_count);
-    for (day,visits) in &agenda.days{
+fn print_agenda(agenda: &timeline::Agenda) {
+    println!(
+        "离线任务计划 · {} 个游戏日 · {} 次上线",
+        agenda.days.len(),
+        agenda.login_count
+    );
+    for (day, visits) in &agenda.days {
         println!("\n游戏日 {day}");
-        for visit in visits{
-            let d=&visit.decision;
-            let gap=visit.remaining.map_or(String::new(),|n|format!("  当时缺 {n}"));
-            println!("  {}  {}  {}{gap}  {}",visit.at,d.stage.as_deref().unwrap_or("暂缓"),d.item.as_deref().unwrap_or(""),explain(d.reason));
+        for visit in visits {
+            let d = &visit.decision;
+            let gap = visit
+                .remaining
+                .map_or(String::new(), |n| format!("  当时缺 {n}"));
+            println!(
+                "  {}  {}  {}{gap}  {}",
+                visit.at,
+                d.stage.as_deref().unwrap_or("暂缓"),
+                d.item.as_deref().unwrap_or(""),
+                explain(d.reason)
+            );
         }
     }
     println!("\n期末任务 · 只按库存变化计进度");
-    for (item,task) in &agenda.tasks{
-        let kind=match task.kind{"craft"=>"合成","farm"=>"刷取",_=>"人工"};
-        let status=match task.status{
-            "pending"=>"待补","satisfied"=>"已补齐","released"=>"需求解除",_=>"待核实",
-        };
-        println!("  {item} · {kind} · {status} · 还缺 {} · 建议 {} 次",crate::farm_report::quantity(task.remaining),task.planned_visits);
+    for (item, task) in &agenda.tasks {
+        let (kind,status)=task_labels(task);
+        println!(
+            "  {item} · {kind} · {status} · 还缺 {} · 建议 {} 次",
+            crate::farm_report::quantity(task.remaining),
+            task.planned_visits
+        );
     }
-    for hint in &agenda.review{println!("  待核实  {hint}");}
+    for hint in &agenda.review {
+        println!("  待核实  {hint}");
+    }
+}
+
+pub fn task_labels(task:&timeline::agenda::Task)->(&'static str,&'static str){
+    use timeline::agenda::{Kind,Status};
+    let kind=match task.kind{
+        Kind::Craft=>"合成",
+        Kind::Farm=>"刷取",
+        Kind::Manual=>"人工",
+    };
+    let status=match task.status{
+        Status::Pending=>"待补",
+        Status::Satisfied=>"已补齐",
+        Status::Released=>"需求解除",
+        Status::NeedsReview=>"待核实",
+    };
+    (kind,status)
 }

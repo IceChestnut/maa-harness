@@ -144,7 +144,7 @@ pub struct Need {
     priority: usize,
 }
 
-#[derive(Clone,Serialize)]
+#[derive(Serialize)]
 pub struct Decision {
     pub stage: Option<String>,
     pub item: Option<String>,
@@ -413,8 +413,8 @@ impl Planner {
             .map(|r| r.kind)
     }
 
-    pub fn has_route(&self,item:&str)->bool {
-        self.routes.iter().any(|route|route.item==item)
+    pub fn has_route(&self, item: &str) -> bool {
+        self.routes.iter().any(|route| route.item == item)
     }
 
     pub fn forecast(&self, scheduled: impl Fn(Kind, &str) -> bool) -> Result<Forecast> {
