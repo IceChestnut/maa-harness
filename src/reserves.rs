@@ -291,7 +291,7 @@ impl Ledger<'_> {
 
 fn choose<'a>(
     period: Period,
-    routes: impl Iterator<Item=&'a Route>,
+    routes: impl Iterator<Item = &'a Route>,
     needs: &BTreeMap<String, Need>,
     targets: &Bill,
     review: &[String],
@@ -345,7 +345,7 @@ pub fn plan(bytes: &[u8], period: Option<Period>) -> Result<Plan> {
     if let Some(period) = period {
         planner.period = period;
     }
-    let f = planner.forecast(|_,_|true)?;
+    let f = planner.forecast(|_, _| true)?;
     Ok(Plan {
         period: planner.period,
         baseline_level: BASELINE,
@@ -406,11 +406,14 @@ impl Planner {
         Ok(())
     }
 
-    pub fn stage_kind(&self, stage:&str) -> Option<Kind> {
-        self.routes.iter().find(|r|r.stage==stage).map(|r|r.kind)
+    pub fn stage_kind(&self, stage: &str) -> Option<Kind> {
+        self.routes
+            .iter()
+            .find(|r| r.stage == stage)
+            .map(|r| r.kind)
     }
 
-    pub fn forecast(&self,scheduled:impl Fn(Kind,&str)->bool) -> Result<Forecast> {
+    pub fn forecast(&self, scheduled: impl Fn(Kind, &str) -> bool) -> Result<Forecast> {
         let mut review = self.review.clone();
         let mut ledger = Ledger {
             inventory: &self.inventory,
@@ -456,7 +459,7 @@ impl Planner {
         chip_queue.retain(|item| seen.insert(item.clone()));
         let decision = choose(
             self.period,
-            self.routes.iter().filter(|r|scheduled(r.kind,&r.stage)),
+            self.routes.iter().filter(|r| scheduled(r.kind, &r.stage)),
             &needs,
             &self.stock_targets,
             &review,

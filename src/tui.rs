@@ -520,6 +520,7 @@ mod tests {
         assert!(s.paused);
         let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
         for (key, expected) in [
+            (KeyCode::Home, "每日刷新"),
             (KeyCode::Down, "EV-8"),
             (KeyCode::End, "1-7"),
             (KeyCode::Home, "04:00"),
