@@ -39,15 +39,17 @@
 
 ## 离线回放 7 天或 30 天
 
-运行 `simulate` 可以直接推进虚拟时间，查看活动截止、芯片轮换、库存和理智如何变化。命令只读输入，不启动游戏、不访问网络，也不修改已有演练的进度。
+运行 `simulate` 可以直接推进虚拟时间，查看活动截止、芯片轮换、库存和理智如何变化。命令只读输入，不启动游戏、不访问网络，也不修改已有演练的进度。[游戏日历](docs/specs/calendar.md)使用可配置的合成排班，未查询真实服务器。
 
 ```sh
 ./maa-harness simulate
 ./maa-harness simulate --days 30 --json
-./maa-harness simulate examples/timeline/demo.json --days 2
+./maa-harness simulate examples/timeline/calendar.json --days 2
 ```
 
-前两条使用内置样本。第三条在仓库根目录读取[可编辑的时间线](examples/timeline/demo.json)。每天 08:00、14:00、20:00 上线是这份样本的设置。对比以下三个时间点，可以分清临时回退和完成储备。
+前两条使用内置样本。第三条在仓库根目录读取同一份[可编辑的日历时间线](examples/timeline/calendar.json)。样本按 UTC+8 每天 04:00 刷新，08:00、14:00、20:00 上线。凌晨 03:59 仍属于上一个游戏日。旧的[手写时间线](examples/timeline/demo.json)也可继续使用。
+
+在 TUI 中按 `T`，查看刷新标记、活动边界、当前游戏日与芯片排班。对比下面三个时间点，可以分清临时回退和完成储备。
 
 | 样本时间（UTC+8） | 更新 | 当次建议 |
 | --- | --- | --- |
@@ -55,7 +57,7 @@
 | 12 月 18 日 08:00 | PR-D-1 已在 04:00 重新开放 | 补近卫芯片 |
 | 12 月 19 日 08:00 | 近卫芯片组补齐，待补芯片种类为 0 | 回到 1-7 |
 
-输入中的 `inventory` 是库存新值，`drops` 是新增数量，`spent` 是已消耗理智。程序只对显式记录的行为记账，推荐关卡本身不产生消耗或掉落。最后一次变化之后，延长回放只会继续推进时间和固定上线点。详见[时间规则](docs/specs/virtual-clock.md)与[理智口径](docs/specs/sanity.md)。
+输入中的 `inventory` 是库存新值，`drops` 是新增数量，`spent` 是已消耗理智。程序只对显式记录的行为记账，推荐关卡本身不产生消耗或掉落。延长回放会继续生成刷新、星期轮换和上线点，不会自动重复消耗或掉落。详见[时间规则](docs/specs/virtual-clock.md)与[理智口径](docs/specs/sanity.md)。
 
 ## 活动结束后刷什么
 

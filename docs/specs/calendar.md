@@ -42,3 +42,9 @@
 ## 同刻处理
 
 程序先结算经过的时间，再应用已记录的消耗、库存、掉落与维护状态。日历根据当前时刻计算有效活动及排班。仅在上线点调用一次选关。日历变化不会推断掉落或补发此前的消耗。
+
+## 回放输出
+
+启用日历时在起点写入一条初始观察，若正好刷新或上线则合并。每条 `ticks[].calendar` 给出 `game_date`、`weekday`、`reset`、`started` 和 `ended`。只有声明窗口时才有 `active_events`，声明芯片轮换时才有 `scheduled_chips`。芯片排班只列出受规则管理且当日排班的关卡，实际可用性仍受维护与代理条件限制。
+
+[日历样本](../../examples/timeline/calendar.json)为合成排班。使用 `simulate --days 30 --json` 应产生 30 次刷新及 90 次上线。[手写样本](../../examples/timeline/demo.json)保留原有结构，省略 `calendar` 时不会插入额外事件。参见[日历实现](../../src/timeline/calendar.rs)和[验收测试](../../tests/calendar.rs)。
