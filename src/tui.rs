@@ -528,9 +528,19 @@ mod tests {
             s.key(key).unwrap();
             term.draw(|f| s.draw(f)).unwrap();
             // Only inspect the detail panel. Wide glyphs occupy two cells in TestBackend.
-            let right:Vec<String>=term.backend().buffer().content().chunks_exact(74)
-                .map(|row|row[30..].iter().map(|c|c.symbol().trim()).collect()).collect();
-            assert!(right.iter().any(|row|row.contains(expected)),"{expected} in {right:?}");
+            let right: Vec<String> = term
+                .backend()
+                .buffer()
+                .content()
+                .as_chunks::<74>()
+                .0
+                .iter()
+                .map(|row| row[30..].iter().map(|c| c.symbol().trim()).collect())
+                .collect();
+            assert!(
+                right.iter().any(|row| row.contains(expected)),
+                "{expected} in {right:?}"
+            );
         }
         assert!(s.key(KeyCode::Esc).unwrap());
         assert!(s.history.is_none());
