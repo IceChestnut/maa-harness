@@ -13,25 +13,26 @@ pub const DEMO: &[u8] = include_bytes!("../examples/box/demo.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
+pub(crate) struct Input {
     operators: Vec<Unit>,
     copilots: Vec<Plan>,
 }
 
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Unit {
-    name: String,
-    owned: Option<bool>,
-    elite: Option<u8>,
-    level: Option<u8>,
+pub(crate) struct Unit {
+    pub(crate) name: String,
+    pub(crate) owned: Option<bool>,
+    pub(crate) rarity: Option<u8>,
+    pub(crate) elite: Option<u8>,
+    pub(crate) level: Option<u8>,
     #[serde(default)]
     mastery: BTreeMap<String, u8>,
     #[serde(default)]
     modules: BTreeMap<String, u8>,
 }
 
-fn label(s: &str) -> bool {
+pub(crate) fn label(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
 }
 
@@ -39,6 +40,7 @@ impl Unit {
     fn valid(&self, roster: bool) -> bool {
         label(&self.name)
             && self.owned.is_some() == roster
+            && self.rarity.is_none_or(|r|roster && (1..=6).contains(&r))
             && self.elite.is_none_or(|e| e <= 2)
             && self
                 .level
@@ -263,7 +265,11 @@ pub fn analyze(bytes: &[u8], excluded: &[String]) -> Result<Report> {
     if bytes.len() > MAX_BYTES {
         return Err("输入超过 2 MiB".into());
     }
-    let input: Input = serde_json::from_slice(bytes)?;
+    let (report,_) = evaluate(serde_json::from_slice(bytes)?,excluded)?;
+    Ok(report)
+}
+
+pub(crate) fn evaluate(input:Input,excluded:&[String])->Result<(Report,BTreeMap<String,Unit>)>{
     let mut roster = BTreeMap::new();
     for unit in input.operators {
         if !unit.valid(true) || roster.insert(unit.name.clone(), unit).is_some() {
@@ -304,9 +310,9 @@ pub fn analyze(bytes: &[u8], excluded: &[String]) -> Result<Report> {
         }
     }
     let training = training::rank(&plans);
-    Ok(Report {
+    Ok((Report {
         plans,
         shortlist,
         training,
-    })
+    },roster))
 }
