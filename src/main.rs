@@ -18,7 +18,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
-  maa-harness simulate [FILE] [--days N] [--json]
+  maa-harness simulate [FILE] [--days N] [--plan] [--json]
   maa-harness plan-farm [FILE] [--period event|off] [--json]
   maa-harness match-copilots [FILE] [--exclude ID]... [--json]
   maa-harness verify-copilot <FILE>

@@ -1,4 +1,6 @@
 //! Replay an explicitly scheduled, read-only sequence of P-06 observations.
+pub mod agenda;
+mod calendar;
 mod sanity;
 use crate::{
     Result,
@@ -6,12 +8,14 @@ use crate::{
     matching::{MAX_BYTES, label},
     reserves::{self, Decision, Period, Planner, Snapshot},
 };
+pub use agenda::Agenda;
+pub use calendar::Day;
 pub use sanity::Sanity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use time::{Duration, OffsetDateTime, Time, format_description::well_known::Rfc3339};
 
-pub const DEMO: &[u8] = include_bytes!("../examples/timeline/demo.json");
+pub const DEMO: &[u8] = include_bytes!("../examples/timeline/calendar.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +24,7 @@ struct Scenario {
     days: u8,
     logins: Vec<String>,
     snapshot: Option<Snapshot>,
+    calendar: Option<calendar::Rules>,
     sanity: Option<sanity::Initial>,
     #[serde(default)]
     changes: Vec<Change>,
@@ -52,6 +57,8 @@ struct Wake {
 pub struct Tick {
     pub at: String,
     pub elapsed_minutes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Day>,
     pub period: Period,
     pub change: Option<Change>,
     pub decision: Option<Decision>,
@@ -82,12 +89,24 @@ fn timestamp(raw: &str) -> Result<OffsetDateTime> {
     Ok(instant)
 }
 
-fn login(raw: &str) -> Result<Time> {
-    let (h, m) = raw.split_once(':').ok_or("上线时间应为 HH:MM")?;
+fn wall_time(raw: &str) -> Result<Time> {
+    let (h, m) = raw.split_once(':').ok_or("每日时刻应为 HH:MM")?;
     if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|c| c.is_ascii_digit()) {
-        return Err("上线时间应为 HH:MM".into());
+        return Err("每日时刻应为 HH:MM".into());
     }
     Ok(Time::from_hms(h.parse()?, m.parse()?, 0)?)
+}
+
+fn daily(start: OffsetDateTime, days: u8, time: Time) -> Result<Vec<OffsetDateTime>> {
+    let first = start.replace_time(time);
+    let shift = i64::from(first < start);
+    (0..i64::from(days))
+        .map(|i| {
+            first
+                .checked_add(Duration::days(i + shift))
+                .ok_or_else(|| "每日时刻超出范围".into())
+        })
+        .collect()
 }
 
 fn schedule(
@@ -102,16 +121,11 @@ fn schedule(
     let mut queue = BTreeMap::<OffsetDateTime, Wake>::new();
     let mut seen = BTreeSet::new();
     for raw in logins {
-        let time = login(&raw)?;
+        let time = wall_time(&raw)?;
         if !seen.insert(time) {
             return Err("每日上线时间重复".into());
         }
-        let first = start.replace_time(time);
-        let shift = i64::from(first < start);
-        for i in 0..i64::from(days) {
-            let at = first
-                .checked_add(Duration::days(i + shift))
-                .ok_or("上线日期溢出")?;
+        for at in daily(start, days, time)? {
             queue.entry(at).or_default().login = true;
         }
     }
@@ -175,6 +189,20 @@ fn advance(clock: &mut VirtualClock, meter: &mut Option<Sanity>, at: OffsetDateT
 }
 
 pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
+    replay(bytes, days_override, None)
+}
+
+pub fn plan_days(bytes: &[u8], days_override: Option<u8>) -> Result<Agenda> {
+    let mut agenda = Agenda::default();
+    replay(bytes, days_override, Some(&mut agenda))?;
+    Ok(agenda)
+}
+
+fn replay(
+    bytes: &[u8],
+    days_override: Option<u8>,
+    mut agenda: Option<&mut Agenda>,
+) -> Result<Timeline> {
     if bytes.len() > MAX_BYTES {
         return Err("输入超过 2 MiB".into());
     }
@@ -187,12 +215,19 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
     let end = start
         .checked_add(Duration::days(i64::from(days)))
         .ok_or("结束日期溢出")?;
-    let queue = schedule(start, days, input.logins, input.changes)?;
+    let mut queue = schedule(start, days, input.logins, input.changes)?;
+    if agenda.is_some() {
+        queue.entry(start).or_default();
+    }
     let mut meter = input.sanity.map(Sanity::start).transpose()?;
     let mut planner = Planner::new(match input.snapshot {
         Some(snapshot) => snapshot,
         None => serde_json::from_slice(reserves::DEMO)?,
     })?;
+    let calendar = input
+        .calendar
+        .map(|rules| rules.compile(start, days, &planner, &mut queue))
+        .transpose()?;
     let mut clock = VirtualClock::new(epoch_ms(start));
     let mut ticks = Vec::new();
     let mut login_count = 0;
@@ -224,15 +259,43 @@ pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
                 planner.set_open(stage, open)?;
             }
         }
-        let forecast = if wake.login {
-            login_count += 1;
-            Some(planner.forecast()?)
+        let day = calendar.as_ref().map(|c| c.day(at));
+        if let Some(period) = day.as_ref().and_then(Day::period) {
+            planner.period = period;
+        }
+        let stock_changed = at == start
+            || wake
+                .change
+                .as_ref()
+                .is_some_and(|change| !change.inventory.is_empty() || !change.drops.is_empty());
+        let forecast = if wake.login || (agenda.is_some() && stock_changed) {
+            Some(planner.forecast(|kind, stage| {
+                calendar
+                    .as_ref()
+                    .zip(day.as_ref())
+                    .is_none_or(|(c, d)| c.allows(d, kind, stage))
+            })?)
         } else {
             None
         };
+        if let Some(tracker) = &mut agenda {
+            if let Some(f) = forecast {
+                let when = at.format(&Rfc3339)?;
+                if stock_changed {
+                    tracker.observe(&when, &planner, &f);
+                }
+                if wake.login {
+                    let date = day.map_or_else(|| at.date().to_string(), |d| d.game_date);
+                    tracker.schedule(date, when, f.decision);
+                }
+            }
+            continue;
+        }
+        login_count += usize::from(wake.login);
         ticks.push(Tick {
             at: at.format(&Rfc3339)?,
             elapsed_minutes: (clock.now_ms() - epoch_ms(start)) / 60_000,
+            calendar: day,
             period: planner.period,
             change: wake.change,
             pending_chip_types: forecast.as_ref().map(|f| f.chip_queue.len()),

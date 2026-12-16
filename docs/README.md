@@ -1,6 +1,6 @@
 # 开发进度
 
-更新于 2026-12-16 · **P-07a 虚拟时钟与 P-07b 资源模型已离线验收**。[78 项测试和 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49753396928)通过。仅使用合成数据，未连接真实游戏。
+更新于 2026-12-16 · **P-07c 游戏日历和 P-07d 多日任务计划已离线验收**。[93 项测试与 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49833031394)通过。仅使用合成数据，未连接真实游戏。
 
 从这里查看进度和下一步。操作命令见[项目首页](../README.md)，长期目标见[产品规格](specs/product.md)。[最初的技术规格](../README.txt)保留立项时的需求，后续变更由下方决策记录和分阶段验收表说明。
 
@@ -29,12 +29,12 @@
 | P-06 | 已验收 | [R1–R7](specs/reserves.md) 覆盖六星精二 20 级备料、作业优先级、芯片合成和跨活动选关。[计算测试](../tests/reserves.rs)与[只读命令测试](../tests/farm_cli.rs)通过 |
 | P-07a | 已验收 | [T1–T7](specs/virtual-clock.md) 可注入时钟、跨日事件顺序和 30 天确定性回放。[离线测试](https://github.com/IceChestnut/maa-harness/actions/runs/49751691886)通过 |
 | P-07b | 已验收 | [S1–S6](specs/sanity.md) 理智自然恢复、满理智时长和显式消耗、掉落增量。[逐分钟对照](../src/timeline/sanity.rs)和[整周结余检查](../tests/sanity.rs)通过 |
-| P-07c | 待办 | 将每日刷新、活动窗口和芯片开放规则转换为可回放的日历事件 |
-| P-07d | 待办 | 将长期目标分解为可跟踪的多日任务 |
+| P-07c | 已验收 | [K1–K8](specs/calendar.md) 自动生成每日刷新、活动边界与芯片排班。[新旧样本对照及界面测试](https://github.com/IceChestnut/maa-harness/actions/runs/49830596813)通过 |
+| P-07d | 已验收 | [D1–D6](specs/multiday.md) 将材料缺口与每日上线建议关联。[跨日进度、补齐与重新缺货](../tests/agenda.rs)及 [TUI 任务页](../src/tui/history.rs)通过离线验证 |
 | P-07e | 待办 | 根据理智和基建等约束计算下次唤醒，资料不足时回退固定时段 |
 | P-07f | 待办 | 长期离线评测，比较不同策略的满理智时长与目标完成情况 |
 
-**下一步** P-07c 先定义刷新日边界、活动截止和芯片开放规则，生成可供 P-07a 回放的日历事件。当前只读样本提供的变化，未执行自动调度。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** P-07e 先制定动态唤醒规则，用合成理智与基建时刻检验如何合并上线点、遵守允许时段并在数据不足时回退。P-07d 仍按输入时刻生成计划。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
@@ -48,6 +48,8 @@
 | [ADR-006](decisions/006-box-matching.md) | 用整队匹配和单人试算评估作业 | 明确区分缺失、未知与可用替代者 |
 | [ADR-007](decisions/007-reserve-planning.md) | 按目标储备、分时段选关 | 活动结束后先查芯片缺口，实际培养独立确认 |
 | [ADR-008](decisions/008-virtual-clock.md) | 将业务时间与真实耗时分开 | 离线推进时间不会改变 Worker 超时与界面刷新 |
+| [ADR-009](decisions/009-game-calendar.md) | 按游戏日及活动窗口生成事件 | 日历与维护状态、可代理条件共同限制选关 |
+| [ADR-010](decisions/010-resource-agenda.md) | 按材料缺口跟踪跨日任务 | 建议次数不算实际进度 |
 
 ## 怎样更新
 

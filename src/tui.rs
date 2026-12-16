@@ -512,6 +512,41 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
+    fn assert_detail(term: &mut Terminal<TestBackend>, screen: &Screen, expected: &str) {
+        // Inspect the full frame. The backend diff skips cells covered by wide glyphs.
+        let frame = term.draw(|f| screen.draw(f)).unwrap();
+        let right: Vec<String> = frame
+            .buffer
+            .content()
+            .as_chunks::<74>()
+            .0
+            .iter()
+            .map(|row| row[30..].iter().map(|cell| cell.symbol().trim()).collect())
+            .collect();
+        assert!(
+            right.iter().any(|row| row.contains(expected)),
+            "{expected} in {right:?}"
+        );
+    }
+
+    #[test]
+    fn task_view_preserves_timeline_selection() {
+        let mut s = Screen::default();
+        let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
+        for (key, expected) in [
+            (KeyCode::Char('t'), "每日刷新"),
+            (KeyCode::End, "上线建议1-7"),
+            (KeyCode::Tab, "缺口变化"),
+            (KeyCode::Down, "先锋芯片组·刷取·已补齐"),
+            (KeyCode::Tab, "上线建议1-7"),
+        ] {
+            s.key(key).unwrap();
+            assert_detail(&mut term, &s, expected);
+        }
+        assert!(s.paused);
+        assert!(s.session.events.is_empty());
+    }
+
     #[test]
     fn timeline_navigation_preserves_the_paused_session() {
         let mut s = Screen::default();
@@ -520,20 +555,13 @@ mod tests {
         assert!(s.paused);
         let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
         for (key, expected) in [
-            (KeyCode::Down, "EV-8"),
-            (KeyCode::End, "1-7"),
+            (KeyCode::Home, "游戏日2026-12-16周三·每日刷新"),
+            (KeyCode::Down, "上线建议EV-8"),
+            (KeyCode::End, "上线建议1-7"),
             (KeyCode::Home, "04:00"),
         ] {
             s.key(key).unwrap();
-            term.draw(|f| s.draw(f)).unwrap();
-            let text: String = term
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|c| c.symbol())
-                .collect();
-            assert!(text.contains(expected));
+            assert_detail(&mut term, &s, expected);
         }
         assert!(s.key(KeyCode::Esc).unwrap());
         assert!(s.history.is_none());
