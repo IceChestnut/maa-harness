@@ -520,21 +520,17 @@ mod tests {
         assert!(s.paused);
         let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
         for (key, expected) in [
-            (KeyCode::Home, "每日刷新"),
-            (KeyCode::Down, "EV-8"),
-            (KeyCode::End, "1-7"),
+            (KeyCode::Home, "游戏日2026-12-16周三·每日刷新"),
+            (KeyCode::Down, "上线建议EV-8"),
+            (KeyCode::End, "上线建议1-7"),
             (KeyCode::Home, "04:00"),
         ] {
             s.key(key).unwrap();
             term.draw(|f| s.draw(f)).unwrap();
-            let text: String = term
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|c| c.symbol())
-                .collect();
-            assert!(text.contains(expected));
+            // Only inspect the detail panel. Wide glyphs occupy two cells in TestBackend.
+            let right:Vec<String>=term.backend().buffer().content().chunks_exact(74)
+                .map(|row|row[30..].iter().map(|c|c.symbol().trim()).collect()).collect();
+            assert!(right.iter().any(|row|row.contains(expected)),"{expected} in {right:?}");
         }
         assert!(s.key(KeyCode::Esc).unwrap());
         assert!(s.history.is_none());

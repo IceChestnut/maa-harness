@@ -2,17 +2,28 @@ use crate::farm_report::{explain, period};
 use maa_harness::{Result, matching::MAX_BYTES, timeline};
 use std::{fs::File, io::Read, process::ExitCode};
 
-pub fn calendar_lines(day:&timeline::Day)->Vec<String>{
-    let weekday=["周一","周二","周三","周四","周五","周六","周日"][usize::from(day.weekday)-1];
-    let marker=if day.reset {" · 每日刷新"}else{""};
-    let mut lines=vec![format!("游戏日  {} {weekday}{marker}",day.game_date)];
-    if !day.ended.is_empty(){lines.push(format!("活动结束  {}",day.ended.join("、")));}
-    if !day.started.is_empty(){lines.push(format!("活动开始  {}",day.started.join("、")));}
-    if let Some(active)=&day.active_events && !active.is_empty(){
-        lines.push(format!("进行中  {}",active.join("、")));
+pub fn calendar_lines(day: &timeline::Day) -> Vec<String> {
+    let weekday =
+        ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][usize::from(day.weekday) - 1];
+    let marker = if day.reset { " · 每日刷新" } else { "" };
+    let mut lines = vec![format!("游戏日  {} {weekday}{marker}", day.game_date)];
+    if !day.ended.is_empty() {
+        lines.push(format!("活动结束  {}", day.ended.join("、")));
     }
-    if let Some(stages)=&day.scheduled_chips{
-        let list=if stages.is_empty(){"无".to_owned()}else{stages.iter().cloned().collect::<Vec<_>>().join("、")};
+    if !day.started.is_empty() {
+        lines.push(format!("活动开始  {}", day.started.join("、")));
+    }
+    if let Some(active) = &day.active_events
+        && !active.is_empty()
+    {
+        lines.push(format!("进行中  {}", active.join("、")));
+    }
+    if let Some(stages) = &day.scheduled_chips {
+        let list = if stages.is_empty() {
+            "无".to_owned()
+        } else {
+            stages.iter().cloned().collect::<Vec<_>>().join("、")
+        };
         lines.push(format!("芯片排班  {list}"));
     }
     lines
@@ -68,8 +79,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<ExitCode> {
         println!("{} → {}（不含终点）", report.start, report.end);
         for tick in report.ticks {
             println!("\n{}  {}", tick.at, period(tick.period));
-            if let Some(day)=&tick.calendar{
-                for line in calendar_lines(day){println!("  {line}");}
+            if let Some(day) = &tick.calendar {
+                for line in calendar_lines(day) {
+                    println!("  {line}");
+                }
             }
             if let Some(change) = tick.change {
                 if let Some(p) = change.period {

@@ -4,26 +4,43 @@ use std::process::Command;
 
 #[test]
 fn k8_cli_reports_calendar_and_preserves_the_input() {
-    let dir=tempfile::tempdir().unwrap();
-    let path=dir.path().join("rules.json");
-    std::fs::write(&path,timeline::DEMO).unwrap();
-    let invoke=|args:&[&str]|{
-        let out=Command::new(env!("CARGO_BIN_EXE_maa-harness")).current_dir(dir.path())
-            .arg("simulate").args(args).output().unwrap();
-        assert!(out.status.success(),"{out:?}");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rules.json");
+    std::fs::write(&path, timeline::DEMO).unwrap();
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_maa-harness"))
+            .current_dir(dir.path())
+            .arg("simulate")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
         out.stdout
     };
-    let text=String::from_utf8(invoke(&["--days","2"])).unwrap();
-    for marker in ["每日刷新","活动开始  demo","活动结束  demo","芯片排班  PR-C-2"]{
-        assert!(text.contains(marker),"{marker}");
+    let text = String::from_utf8(invoke(&["--days", "2"])).unwrap();
+    for marker in [
+        "每日刷新",
+        "活动开始  demo",
+        "活动结束  demo",
+        "芯片排班  PR-C-2",
+    ] {
+        assert!(text.contains(marker), "{marker}");
     }
-    let report=invoke(&["rules.json","--days","30","--json"]);
-    assert_eq!(report,invoke(&["--days","30","--json"]));
-    let v:Value=serde_json::from_slice(&report).unwrap();
-    assert_eq!(v["login_count"],90);
-    assert_eq!(v["ticks"].as_array().unwrap().iter().filter(|t|t["calendar"]["reset"]==true).count(),30);
-    assert_eq!(std::fs::read(path).unwrap(),timeline::DEMO);
-    assert_eq!(dir.path().read_dir().unwrap().count(),1);
+    let report = invoke(&["rules.json", "--days", "30", "--json"]);
+    assert_eq!(report, invoke(&["--days", "30", "--json"]));
+    let v: Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(v["login_count"], 90);
+    assert_eq!(
+        v["ticks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["calendar"]["reset"] == true)
+            .count(),
+        30
+    );
+    assert_eq!(std::fs::read(path).unwrap(), timeline::DEMO);
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
 
 fn run(input: Value) -> Value {

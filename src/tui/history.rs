@@ -75,15 +75,15 @@ impl History {
                     .as_ref()
                     .map_or("状态变化", |d| d.stage.as_deref().unwrap_or("暂缓"));
                 let marker = match &t.calendar {
-                    Some(day) if day.reset=>"R",
-                    Some(day) if !day.started.is_empty()||!day.ended.is_empty()=>"◆",
-                    _ if t.change.is_some()=>"+",
-                    _=>" ",
+                    Some(day) if day.reset => "R",
+                    Some(day) if !day.started.is_empty() || !day.ended.is_empty() => "◆",
+                    _ if t.change.is_some() => "+",
+                    _ => " ",
                 };
                 let row = Line::from(format!(" {at} {marker} {destination}"));
                 if i == self.focus {
                     row.black().bg(MINT).bold()
-                } else if marker!=" " {
+                } else if marker != " " {
                     row.fg(GOLD)
                 } else {
                     row.fg(DIM)
@@ -104,8 +104,8 @@ impl History {
         if let Some(s) = &tick.sanity {
             lines.push(Line::from(crate::replay::sanity_line(s)).fg(MINT));
         }
-        if let Some(day)=&tick.calendar{
-            for message in crate::replay::calendar_lines(day){
+        if let Some(day) = &tick.calendar {
+            for message in crate::replay::calendar_lines(day) {
                 lines.push(Line::from(message).fg(GOLD));
             }
         }
