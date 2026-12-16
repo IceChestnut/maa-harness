@@ -4,7 +4,7 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 规格](docs/specs/m2-maacore.md)
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [备料与选关](docs/specs/reserves.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 规格](docs/specs/m2-maacore.md)
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
@@ -34,6 +34,21 @@
 | `2` | 理智不足 | 立即暂停，尝试次数保持不变 |
 | `3` | 连续失败 | 同一关用完三份作业后锁定，模拟通知并终止 |
 | `B` | 阵容与养成 | 暂停并查看内置 Box 匹配报告。上下键选择作业，按 `B` 或 Esc 返回，按空格继续 |
+| `P` | 备料与选关 | 暂停并查看独立储备样本。按 Tab 对比活动期与无活动期，按 `P` 或 Esc 返回 |
+
+## 活动结束后刷什么
+
+先为已持有的六星干员规划精二 20 级所需的剩余材料。能解锁更多作业的干员优先，暂无作业需求的六星也纳入储备。**备料不触发培养**。活动期优先积攒限时可刷材料，无活动时优先补开放且能代理的晋升芯片。没有更高优先级的可刷缺口时，才考虑 1-7 搓玉。
+
+```sh
+./maa-harness plan-farm --period event
+./maa-harness plan-farm --period off
+./maa-harness plan-farm --period off --json
+```
+
+同一份[合成样本](examples/reserves/demo.json)在活动期建议 EV-8，无活动期建议 PR-C-2。星砂还需要 4 枚先锋双芯片，已有 1 枚。剩余 3 枚要用 6 枚先锋芯片组，扣去已有 2 枚后还缺 4 枚。即使补齐这 4 枚，初禾仍需要近卫芯片。
+
+可复制样本到 Git 忽略的 `config/reserves.local.json`，按[快照格式](docs/specs/reserves.md)调整成本、库存和关卡，再运行 `./maa-harness plan-farm config/reserves.local.json`。样本数值仅用于演练。规划器只读本地数据，不会主动推图、合成、扣库存或切换日常，也不会读取现有的游戏配置。
 
 ## 筛选作业与分析养成缺口
 

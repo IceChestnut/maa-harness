@@ -1,0 +1,49 @@
+{
+  "period": "off",
+  "box": {
+    "operators": [
+      {"name":"星砂","owned":true,"rarity":6,"elite":1,"level":55},
+      {"name":"初禾","owned":true,"rarity":6,"elite":0,"level":40},
+      {"name":"青岚","owned":true,"rarity":6,"elite":2,"level":10},
+      {"name":"远灯","owned":true,"rarity":6,"elite":2,"level":30,"mastery":{"S3":1}},
+      {"name":"明澈","owned":true,"rarity":5,"elite":1,"level":50},
+      {"name":"云岸","owned":false,"rarity":6}
+    ],
+    "copilots": [
+      {"stage":"EV-1","id":"30001","rating":99,"slots":[[{"name":"星砂","elite":2,"level":20}]]},
+      {"stage":"EV-2","id":"30002","rating":95,"slots":[[{"name":"星砂","elite":2}],[{"name":"明澈"}]]},
+      {"stage":"EV-2","id":"30003","rating":90,"slots":[[{"name":"远灯","mastery":{"S3":3}}]]}
+    ]
+  },
+  "costs": {
+    "星砂": {
+      "e2":{"先锋双芯片":4,"晶簇样本":2,"研磨石":4,"龙门币":180000},
+      "leveling":{"龙门币":90000,"作战记录点数":80000}
+    },
+    "初禾": {
+      "e1":{"近卫芯片":5,"龙门币":30000},
+      "e2":{"近卫双芯片":4,"晶簇样本":3,"龙门币":180000},
+      "leveling":{"龙门币":200000,"作战记录点数":160000}
+    },
+    "青岚":{"leveling":{"龙门币":4000,"作战记录点数":5000}},
+    "远灯":{"extra":{"研磨石":3}}
+  },
+  "recipes": {
+    "先锋双芯片":{"先锋芯片组":2,"芯片助剂":1},
+    "近卫双芯片":{"近卫芯片组":2,"芯片助剂":1}
+  },
+  "inventory": {
+    "先锋双芯片":1,"先锋芯片组":2,"近卫芯片":0,"近卫双芯片":0,"近卫芯片组":4,
+    "芯片助剂":3,"晶簇样本":1,"研磨石":2,"龙门币":1000000,"作战记录点数":300000
+  },
+  "stock_targets":{"晶簇样本":8},
+  "routes":[
+    {"stage":"EV-8","kind":"event","item":"晶簇样本","open":true,"auto_deploy":true},
+    {"stage":"EV-7","kind":"event","item":"研磨石","open":true,"auto_deploy":true},
+    {"stage":"EV-6","kind":"event","item":"固源岩","open":true,"auto_deploy":true,"orundum":true},
+    {"stage":"PR-D-1","kind":"chip","item":"近卫芯片","open":true,"auto_deploy":true},
+    {"stage":"PR-D-2","kind":"chip","item":"近卫芯片组","open":true,"auto_deploy":true},
+    {"stage":"PR-C-2","kind":"chip","item":"先锋芯片组","open":true,"auto_deploy":true},
+    {"stage":"1-7","kind":"regular","item":"固源岩","open":true,"auto_deploy":true}
+  ]
+}

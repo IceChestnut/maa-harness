@@ -1,4 +1,5 @@
 mod box_report;
+mod farm_report;
 mod tui;
 
 use maa_harness::{
@@ -16,6 +17,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
+  maa-harness plan-farm [FILE] [--period event|off] [--json]
   maa-harness match-copilots [FILE] [--exclude ID]... [--json]
   maa-harness verify-copilot <FILE>
   maa-harness worker-check <normal|missing-stars|missing-library|load-error|timeout|crash|wrong-id|malformed>
@@ -37,6 +39,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
+        Some("plan-farm") => return farm_report::run(args.skip(1)),
         Some("match-copilots") => return box_report::run(args.skip(1)),
         Some("__mock-worker") if single => {
             worker::mock_child()?;
