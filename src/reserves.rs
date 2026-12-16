@@ -144,7 +144,7 @@ pub struct Need {
     priority: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Clone,Serialize)]
 pub struct Decision {
     pub stage: Option<String>,
     pub item: Option<String>,
@@ -371,7 +371,7 @@ pub(crate) struct Planner {
 
 pub(crate) struct Forecast {
     pub decision: Decision,
-    needs: BTreeMap<String, Need>,
+    pub needs: BTreeMap<String, Need>,
     pub chip_queue: Vec<String>,
     pub review: Vec<String>,
 }
@@ -411,6 +411,10 @@ impl Planner {
             .iter()
             .find(|r| r.stage == stage)
             .map(|r| r.kind)
+    }
+
+    pub fn has_route(&self,item:&str)->bool {
+        self.routes.iter().any(|route|route.item==item)
     }
 
     pub fn forecast(&self, scheduled: impl Fn(Kind, &str) -> bool) -> Result<Forecast> {
