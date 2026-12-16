@@ -1,19 +1,17 @@
 use crate::{
     Result,
     activity::Status,
+    clock::{Clock, SystemClock},
     tools::{Call, Sandbox},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 pub const MAX_STEPS: usize = 15;
 
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    SystemClock.now_ms()
 }
 
 #[derive(Serialize)]
@@ -78,6 +76,10 @@ impl Session {
 
     // One decision per tick, so a terminal can pause without a second execution path.
     pub fn advance(&mut self, policy: &mut dyn Policy) -> Result<()> {
+        self.advance_with_clock(policy, &SystemClock)
+    }
+
+    pub fn advance_with_clock(&mut self, policy: &mut dyn Policy, clock: &dyn Clock) -> Result<()> {
         if self.outcome().is_some() {
             return Ok(());
         }
@@ -103,7 +105,7 @@ impl Session {
         };
         let result = self.game.execute(&call);
         let passed = result.is_ok();
-        let timestamp_ms = now_ms();
+        let timestamp_ms = clock.now_ms();
         if passed {
             self.game.state.last_updated = timestamp_ms;
         }

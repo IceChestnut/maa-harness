@@ -22,7 +22,7 @@ pub enum Period {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     period: Period,
     #[serde(rename = "box")]
     roster: matching::Input,
@@ -342,60 +342,127 @@ pub fn plan(bytes: &[u8], period: Option<Period>) -> Result<Plan> {
     if bytes.len() > matching::MAX_BYTES {
         return Err("输入超过 2 MiB".into());
     }
-    let input: Snapshot = serde_json::from_slice(bytes)?;
-    input.validate()?;
-    let period = period.unwrap_or(input.period);
-    let (report, roster) = matching::evaluate(input.roster, &[])?;
-    if input.costs.keys().any(|name| !roster.contains_key(name)) {
-        return Err("成本表含有 Box 中不存在的干员".into());
+    let mut planner = Planner::new(serde_json::from_slice(bytes)?)?;
+    if let Some(period) = period {
+        planner.period = period;
     }
-    let mut review = Vec::new();
-    let goals = goals(&report, &roster, &input.costs, &mut review);
-    let mut ledger = Ledger {
-        inventory: &input.inventory,
-        recipes: &input.recipes,
-        needs: BTreeMap::new(),
-    };
-    for (i, g) in goals.iter().enumerate() {
-        for (item, &qty) in &g.materials {
-            ledger.reserve(item, qty, i, &g.name)?;
-        }
-    }
-    for (item, &target) in &input.stock_targets {
-        let required = ledger.needs.get(item).map_or(0, |n| n.required);
-        if u64::from(target) > required {
-            ledger.reserve(item, u64::from(target) - required, goals.len(), "储备目标")?;
-        }
-    }
-    let needs = ledger.needs;
-    for (item, n) in &needs {
-        if n.stock.is_none() {
-            review.push(format!("缺少 {item} 库存"));
-        }
-    }
-    let mut chip_queue: Vec<_> = input
-        .routes
-        .iter()
-        .filter(|r| {
-            r.kind == Kind::Chip
-                && needs
-                    .get(&r.item)
-                    .is_some_and(|n| n.missing.is_some_and(|v| v > 0))
-        })
-        .map(|r| r.item.clone())
-        .collect();
-    // Keep input route order on ties, just like the decision below.
-    chip_queue.sort_by_key(|item| needs[item].priority);
-    let mut seen = BTreeSet::new();
-    chip_queue.retain(|item| seen.insert(item.clone()));
-    let decision = choose(period, &input.routes, &needs, &input.stock_targets, &review);
+    let f = planner.forecast()?;
     Ok(Plan {
-        period,
+        period: planner.period,
         baseline_level: BASELINE,
-        goals,
-        needs,
-        chip_queue,
-        review,
-        decision,
+        goals: planner.goals,
+        needs: f.needs,
+        chip_queue: f.chip_queue,
+        review: f.review,
+        decision: f.decision,
     })
+}
+
+// Roster and training targets remain fixed throughout a timeline. Only
+// the inventory, stage availability and period change between logins.
+pub(crate) struct Planner {
+    pub period: Period,
+    pub inventory: Bill,
+    routes: Vec<Route>,
+    recipes: BTreeMap<String, Bill>,
+    stock_targets: Bill,
+    goals: Vec<Goal>,
+    review: Vec<String>,
+}
+
+pub(crate) struct Forecast {
+    pub decision: Decision,
+    needs: BTreeMap<String, Need>,
+    pub chip_queue: Vec<String>,
+    pub review: Vec<String>,
+}
+
+impl Planner {
+    pub fn new(input: Snapshot) -> Result<Self> {
+        input.validate()?;
+        let (report, roster) = matching::evaluate(input.roster, &[])?;
+        if input.costs.keys().any(|name| !roster.contains_key(name)) {
+            return Err("成本表含有 Box 中不存在的干员".into());
+        }
+        let mut review = Vec::new();
+        let goals = goals(&report, &roster, &input.costs, &mut review);
+        Ok(Self {
+            period: input.period,
+            inventory: input.inventory,
+            routes: input.routes,
+            recipes: input.recipes,
+            stock_targets: input.stock_targets,
+            goals,
+            review,
+        })
+    }
+
+    pub fn set_open(&mut self, stage: &str, open: bool) -> Result<()> {
+        let route = self
+            .routes
+            .iter_mut()
+            .find(|r| r.stage == stage)
+            .ok_or_else(|| format!("快照中不存在关卡 {stage}"))?;
+        route.open = open;
+        Ok(())
+    }
+
+    pub fn forecast(&self) -> Result<Forecast> {
+        let mut review = self.review.clone();
+        let mut ledger = Ledger {
+            inventory: &self.inventory,
+            recipes: &self.recipes,
+            needs: BTreeMap::new(),
+        };
+        for (i, g) in self.goals.iter().enumerate() {
+            for (item, &qty) in &g.materials {
+                ledger.reserve(item, qty, i, &g.name)?;
+            }
+        }
+        for (item, &target) in &self.stock_targets {
+            let required = ledger.needs.get(item).map_or(0, |n| n.required);
+            if u64::from(target) > required {
+                ledger.reserve(
+                    item,
+                    u64::from(target) - required,
+                    self.goals.len(),
+                    "储备目标",
+                )?;
+            }
+        }
+        let needs = ledger.needs;
+        for (item, n) in &needs {
+            if n.stock.is_none() {
+                review.push(format!("缺少 {item} 库存"));
+            }
+        }
+        let mut chip_queue: Vec<_> = self
+            .routes
+            .iter()
+            .filter(|r| {
+                r.kind == Kind::Chip
+                    && needs
+                        .get(&r.item)
+                        .is_some_and(|n| n.missing.is_some_and(|v| v > 0))
+            })
+            .map(|r| r.item.clone())
+            .collect();
+        // Keep input route order on ties, just like the decision below.
+        chip_queue.sort_by_key(|item| needs[item].priority);
+        let mut seen = BTreeSet::new();
+        chip_queue.retain(|item| seen.insert(item.clone()));
+        let decision = choose(
+            self.period,
+            &self.routes,
+            &needs,
+            &self.stock_targets,
+            &review,
+        );
+        Ok(Forecast {
+            needs,
+            chip_queue,
+            review,
+            decision,
+        })
+    }
 }

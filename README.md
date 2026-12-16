@@ -4,7 +4,7 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [备料与选关](docs/specs/reserves.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 规格](docs/specs/m2-maacore.md)
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [多日回放](docs/specs/virtual-clock.md) · [备料与选关](docs/specs/reserves.md) · [M1 验收](docs/specs/m1-offline.md) · [M2 规格](docs/specs/m2-maacore.md)
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
@@ -35,6 +35,27 @@
 | `3` | 连续失败 | 同一关用完三份作业后锁定，模拟通知并终止 |
 | `B` | 阵容与养成 | 暂停并查看内置 Box 匹配报告。上下键选择作业，按 `B` 或 Esc 返回，按空格继续 |
 | `P` | 备料与选关 | 暂停并查看独立储备样本。按 Tab 对比活动期与无活动期，按 `P` 或 Esc 返回 |
+| `T` | 多日时间线 | 暂停并查看 7 天回放。上下键逐条查看，Home / End 跳至首尾，按 `T` 或 Esc 返回 |
+
+## 离线回放 7 天或 30 天
+
+运行 `simulate` 可以直接推进虚拟时间，查看活动截止、芯片轮换、库存和理智如何变化。命令只读输入，不启动游戏、不访问网络，也不修改已有演练的进度。
+
+```sh
+./maa-harness simulate
+./maa-harness simulate --days 30 --json
+./maa-harness simulate examples/timeline/demo.json --days 2
+```
+
+前两条使用内置样本。第三条在仓库根目录读取[可编辑的时间线](examples/timeline/demo.json)。每天 08:00、14:00、20:00 上线是这份样本的设置。对比以下三个时间点，可以分清临时回退和完成储备。
+
+| 样本时间（UTC+8） | 更新 | 当次建议 |
+| --- | --- | --- |
+| 12 月 17 日 14:00 | 先锋芯片组入库 4 枚，另两种芯片仍缺，关卡关闭 | 暂刷 1-7 |
+| 12 月 18 日 08:00 | PR-D-1 已在 04:00 重新开放 | 补近卫芯片 |
+| 12 月 19 日 08:00 | 近卫芯片组补齐，待补芯片种类为 0 | 回到 1-7 |
+
+输入中的 `inventory` 是库存新值，`drops` 是新增数量，`spent` 是已消耗理智。程序只对显式记录的行为记账，推荐关卡本身不产生消耗或掉落。最后一次变化之后，延长回放只会继续推进时间和固定上线点。详见[时间规则](docs/specs/virtual-clock.md)与[理智口径](docs/specs/sanity.md)。
 
 ## 活动结束后刷什么
 

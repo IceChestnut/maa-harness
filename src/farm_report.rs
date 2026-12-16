@@ -53,7 +53,11 @@ pub fn period(p: Period) -> &'static str {
 }
 
 pub fn reason(plan: &Plan) -> &'static str {
-    match plan.decision.reason {
+    explain(plan.decision.reason)
+}
+
+pub fn explain(reason: &str) -> &'static str {
+    match reason {
         "new_material" => "优先补指定库存目标",
         "event_material" => "利用活动关积累养成材料",
         "event_orundum" => "活动养成需求暂无可刷项，转刷搓玉材料",
