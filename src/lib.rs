@@ -7,6 +7,7 @@ pub mod matching;
 pub mod reserves;
 pub mod store;
 pub mod switch;
+pub mod timeline;
 pub mod tools;
 pub mod worker;
 

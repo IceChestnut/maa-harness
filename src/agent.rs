@@ -1,7 +1,7 @@
 use crate::{
     Result,
     activity::Status,
-    clock::{Clock,SystemClock},
+    clock::{Clock, SystemClock},
     tools::{Call, Sandbox},
 };
 use serde::Serialize;
@@ -76,10 +76,10 @@ impl Session {
 
     // One decision per tick, so a terminal can pause without a second execution path.
     pub fn advance(&mut self, policy: &mut dyn Policy) -> Result<()> {
-        self.advance_with_clock(policy,&SystemClock)
+        self.advance_with_clock(policy, &SystemClock)
     }
 
-    pub fn advance_with_clock(&mut self, policy: &mut dyn Policy,clock:&dyn Clock) -> Result<()> {
+    pub fn advance_with_clock(&mut self, policy: &mut dyn Policy, clock: &dyn Clock) -> Result<()> {
         if self.outcome().is_some() {
             return Ok(());
         }
