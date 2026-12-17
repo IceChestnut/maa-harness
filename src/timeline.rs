@@ -2,6 +2,7 @@
 pub mod agenda;
 mod calendar;
 mod sanity;
+pub mod wake;
 use crate::{
     Result,
     clock::{Clock, VirtualClock},
