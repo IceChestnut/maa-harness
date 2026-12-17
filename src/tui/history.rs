@@ -124,7 +124,7 @@ impl History {
         if let Some(s) = &tick.sanity {
             lines.push(Line::from(crate::replay::sanity_line(s)).fg(MINT));
         }
-        if let Some(next)=&tick.next_wake {
+        if let Some(next) = &tick.next_wake {
             lines.push(Line::from(crate::next_wake::summary(next)).fg(MINT).bold());
         }
         if let Some(day) = &tick.calendar {
@@ -139,6 +139,9 @@ impl History {
             }
             if let Some(n) = c.spent {
                 lines.push(Line::from(format!("理智消耗 {n}")));
+            }
+            if let Some(due)=&c.base_due{
+                lines.push(Line::from(format!("基建最晚收取  {due}")));
             }
             for (item, n) in &c.drops {
                 lines.push(Line::from(format!("{item} 入库 +{n}")));

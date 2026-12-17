@@ -201,7 +201,10 @@ impl Schedule {
         }
         candidates.sort_by_key(|c| c.0);
         // Ordering compares instants; recurring windows use the session's local time.
-        let desired = candidates[0].0.checked_to_offset(now.offset()).ok_or("时区换算溢出")?;
+        let desired = candidates[0]
+            .0
+            .checked_to_offset(now.offset())
+            .ok_or("时区换算溢出")?;
         let (at, adjustment) = self.constrain(desired.max(earliest), earliest)?;
         let mut reasons = vec![];
         for (preferred, due, source) in candidates {
@@ -242,4 +245,34 @@ pub fn recommend(bytes: &[u8]) -> Result<Recommendation> {
         .policy
         .compile(&input.logins)?
         .next(now, observed.zip(meter.as_ref()), observed.zip(due))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn e3_window_projection_matches_minute_search_around_midnight() {
+        let mut sample:Input=serde_json::from_slice(DEMO).unwrap();
+        sample.policy.allowed=Some(vec![
+            Window{start:"22:00".into(),end:"06:30".into()},
+            Window{start:"13:10".into(),end:"14:15".into()},
+            Window{start:"14:00".into(),end:"15:00".into()},
+        ]);
+        let schedule=sample.policy.compile(&sample.logins).unwrap();
+        let base=timestamp("2026-12-31T00:00:00+08:00").unwrap();
+        let allowed=|m:&i64|{
+            let t=m.rem_euclid(DAY);
+            !(390..1320).contains(&t) || (790..900).contains(&t)
+        };
+        for m in 0..DAY {
+            for slack in [0,30,720]{
+                let earliest=m-slack;
+                let expected=(earliest..=m).rev().find(allowed)
+                    .or_else(||(m..m+DAY).find(allowed)).unwrap();
+                let (actual,_)=schedule.constrain(shift(base,m).unwrap(),shift(base,earliest).unwrap()).unwrap();
+                assert_eq!((actual-base).whole_minutes(),expected,"minute {m}, slack {slack}");
+            }
+        }
+    }
 }

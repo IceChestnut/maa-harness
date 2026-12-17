@@ -43,7 +43,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
-        Some("next-wake")=>return next_wake::run(args.skip(1)),
+        Some("next-wake") => return next_wake::run(args.skip(1)),
         Some("simulate") => return replay::run(args.skip(1)),
         Some("plan-farm") => return farm_report::run(args.skip(1)),
         Some("match-copilots") => return box_report::run(args.skip(1)),
