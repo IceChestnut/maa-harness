@@ -124,6 +124,9 @@ impl History {
         if let Some(s) = &tick.sanity {
             lines.push(Line::from(crate::replay::sanity_line(s)).fg(MINT));
         }
+        if let Some(next)=&tick.next_wake {
+            lines.push(Line::from(crate::next_wake::summary(next)).fg(MINT).bold());
+        }
         if let Some(day) = &tick.calendar {
             for message in crate::replay::calendar_lines(day) {
                 lines.push(Line::from(message).fg(GOLD));

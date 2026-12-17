@@ -557,6 +557,7 @@ mod tests {
         for (key, expected) in [
             (KeyCode::Home, "游戏日2026-12-16周三·每日刷新"),
             (KeyCode::Down, "上线建议EV-8"),
+            (KeyCode::Down, "建议下次12-1622:40"),
             (KeyCode::End, "上线建议1-7"),
             (KeyCode::Home, "04:00"),
         ] {

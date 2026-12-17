@@ -3,6 +3,13 @@
   "days": 7,
   "sanity": {"current":85,"max":135},
   "logins": ["08:00", "14:00", "20:00"],
+  "wake": {
+    "allowed":[{"start":"07:00","end":"23:00"}],
+    "min_interval_minutes":60,
+    "lead_minutes":10,
+    "merge_minutes":20,
+    "max_age_minutes":30
+  },
   "calendar": {
     "reset_at":"04:00",
     "chip_days":{"PR-C-2":[3,4],"PR-D-1":[5,6],"PR-D-2":[5,6]},
@@ -11,7 +18,7 @@
     ]
   },
   "changes": [
-    {"at":"2026-12-16T14:00:00+08:00", "spent":90, "inventory":{"晶簇样本":8}},
+    {"at":"2026-12-16T14:00:00+08:00", "spent":90, "inventory":{"晶簇样本":8},"base_due":"2026-12-16T22:50:00+08:00"},
     {"at":"2026-12-16T19:00:00+08:00", "inventory":{"研磨石":7}},
     {"at":"2026-12-17T08:00:00+08:00", "spent":120},
     {"at":"2026-12-17T14:00:00+08:00", "spent":60, "drops":{"先锋芯片组":4}},

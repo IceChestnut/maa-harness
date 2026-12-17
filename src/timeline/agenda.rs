@@ -1,4 +1,5 @@
 //! A day plan groups advice, but only a resource observation changes progress.
+use super::wake::Recommendation;
 use crate::reserves::{Decision, Forecast, Planner};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -17,6 +18,8 @@ pub struct Visit {
     pub decision: Decision,
     pub task: Option<String>,
     pub remaining: Option<u64>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub next_wake:Option<Recommendation>,
 }
 
 #[derive(Serialize)]
@@ -112,7 +115,7 @@ impl Agenda {
         }
     }
 
-    pub(super) fn schedule(&mut self, day: String, at: String, decision: Decision) {
+    pub(super) fn schedule(&mut self, day: String, at: String, decision: Decision,next_wake:Option<Recommendation>) {
         let task = decision.item.as_ref().and_then(|item| {
             let t = self.tasks.get_mut(item)?;
             let missing = t.remaining.filter(|&n| n > 0)?;
@@ -125,6 +128,7 @@ impl Agenda {
             decision,
             task,
             remaining,
+            next_wake,
         });
         self.login_count += 1;
     }

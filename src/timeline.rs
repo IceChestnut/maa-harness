@@ -26,6 +26,7 @@ struct Scenario {
     logins: Vec<String>,
     snapshot: Option<Snapshot>,
     calendar: Option<calendar::Rules>,
+    wake:Option<wake::Policy>,
     sanity: Option<sanity::Initial>,
     #[serde(default)]
     changes: Vec<Change>,
@@ -44,6 +45,8 @@ pub struct Change {
     pub drops: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spent: Option<u32>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub base_due:Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub open: BTreeMap<String, bool>,
 }
@@ -63,6 +66,8 @@ pub struct Tick {
     pub period: Period,
     pub change: Option<Change>,
     pub decision: Option<Decision>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub next_wake:Option<wake::Recommendation>,
     pub pending_chip_types: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_hint: Option<String>,
@@ -136,6 +141,7 @@ fn schedule(
             && change.open.is_empty()
             && change.spent.is_none()
             && change.drops.is_empty()
+            && change.base_due.is_none()
         {
             return Err("环境变化不能为空".into());
         }
@@ -216,6 +222,8 @@ fn replay(
     let end = start
         .checked_add(Duration::days(i64::from(days)))
         .ok_or("结束日期溢出")?;
+    let wake_policy=input.wake.map(|p|p.compile(&input.logins)).transpose()?;
+    let mut base=None;
     let mut queue = schedule(start, days, input.logins, input.changes)?;
     if agenda.is_some() {
         queue.entry(start).or_default();
@@ -239,6 +247,9 @@ fn replay(
         advance(&mut clock, &mut meter, at)?;
         // Same-instant changes are a single observation, applied before the one decision.
         if let Some(change) = &wake.change {
+            if let Some(raw)=&change.base_due{
+                base=Some((at,timestamp(raw)?));
+            }
             if let Some(points) = change.spent {
                 meter
                     .as_mut()
@@ -279,6 +290,10 @@ fn replay(
         } else {
             None
         };
+        // Never enqueue a recommendation. The replay follows observed login times only.
+        let next_wake=if wake.login{
+            wake_policy.as_ref().map(|p|p.next(at,meter.as_ref().map(|s|(at,s)),base)).transpose()?
+        }else{None};
         if let Some(tracker) = &mut agenda {
             if let Some(f) = forecast {
                 let when = at.format(&Rfc3339)?;
@@ -287,7 +302,7 @@ fn replay(
                 }
                 if wake.login {
                     let date = day.map_or_else(|| at.date().to_string(), |d| d.game_date);
-                    tracker.schedule(date, when, f.decision);
+                    tracker.schedule(date, when, f.decision,next_wake);
                 }
             }
             continue;
@@ -302,6 +317,7 @@ fn replay(
             pending_chip_types: forecast.as_ref().map(|f| f.chip_queue.len()),
             review_hint: forecast.as_ref().and_then(|f| f.review.first().cloned()),
             decision: forecast.map(|f| f.decision),
+            next_wake,
             sanity: meter.clone(),
         });
     }
