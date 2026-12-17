@@ -137,9 +137,14 @@ impl Policy {
 
 impl Schedule {
     // A baseline outside the dynamic policy's constraints is not comparable.
-    pub(super) fn check_baseline(&self,count:usize)->Result<()>{
-        if self.fixed.len()!=count || self.fixed.windows(2).any(|pair|pair[1]-pair[0]<self.gap)
-            || self.fixed[0]+DAY-self.fixed[count-1]<self.gap {
+    pub(super) fn check_baseline(&self, count: usize) -> Result<()> {
+        if self.fixed.len() != count
+            || self
+                .fixed
+                .windows(2)
+                .any(|pair| pair[1] - pair[0] < self.gap)
+            || self.fixed[0] + DAY - self.fixed[count - 1] < self.gap
+        {
             return Err("固定上线点必须满足允许时段和最短间隔（含跨日）".into());
         }
         Ok(())

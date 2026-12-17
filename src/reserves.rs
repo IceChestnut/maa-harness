@@ -418,7 +418,7 @@ impl Planner {
         self.routes.iter().any(|route| route.item == item)
     }
 
-    pub(crate) fn can_receive_grant(&self,item:&str)->bool{
+    pub(crate) fn can_receive_grant(&self, item: &str) -> bool {
         self.inventory.contains_key(item) && !self.recipes.contains_key(item)
     }
 

@@ -201,7 +201,11 @@ fn forecast(
     calendar: Option<&calendar::Calendar>,
     day: Option<&Day>,
 ) -> Result<reserves::Forecast> {
-    planner.forecast(|kind,stage|calendar.zip(day).is_none_or(|(c,d)|c.allows(d,kind,stage)))
+    planner.forecast(|kind, stage| {
+        calendar
+            .zip(day)
+            .is_none_or(|(c, d)| c.allows(d, kind, stage))
+    })
 }
 
 pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
