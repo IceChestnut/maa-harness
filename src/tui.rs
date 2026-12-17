@@ -530,6 +530,27 @@ mod tests {
     }
 
     #[test]
+    fn evaluation_compares_strategies_and_preserves_playback(){
+        let mut s=Screen::default();
+        s.tick().unwrap();
+        let mut term=Terminal::new(TestBackend::new(74,22)).unwrap();
+        for (key,labels) in [
+            (KeyCode::Char('E'),["活动切换与芯片轮换","满理智"]),
+            (KeyCode::Down,["小理智池与稀疏上线","-960"]),
+            (KeyCode::Tab,["7天","-6720"]),
+            (KeyCode::Tab,["30天","-28800"]),
+        ] {
+            s.key(key).unwrap();
+            let frame=term.draw(|f|s.draw(f)).unwrap();
+            let text:String=frame.buffer.content().iter().map(|c|c.symbol().trim()).collect();
+            for label in labels {assert!(text.contains(label),"{label} in {text}");}
+        }
+        assert!(s.key(KeyCode::Esc).unwrap());
+        assert!(s.paused);
+        assert_eq!(s.session.events.len(),1);
+    }
+
+    #[test]
     fn task_view_preserves_timeline_selection() {
         let mut s = Screen::default();
         let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
