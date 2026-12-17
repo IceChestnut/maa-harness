@@ -1,6 +1,6 @@
 # 开发进度
 
-更新于 2026-12-16 · **P-07c 游戏日历和 P-07d 多日任务计划已离线验收**。[93 项测试与 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49833031394)通过。仅使用合成数据，未连接真实游戏。
+更新于 2026-12-17 · **P-07e 离线唤醒建议已验收**。[102 项测试和 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49950647585)通过。仅使用合成数据，未连接真实游戏。
 
 从这里查看进度和下一步。操作命令见[项目首页](../README.md)，长期目标见[产品规格](specs/product.md)。[最初的技术规格](../README.txt)保留立项时的需求，后续变更由下方决策记录和分阶段验收表说明。
 
@@ -31,10 +31,10 @@
 | P-07b | 已验收 | [S1–S6](specs/sanity.md) 理智自然恢复、满理智时长和显式消耗、掉落增量。[逐分钟对照](../src/timeline/sanity.rs)和[整周结余检查](../tests/sanity.rs)通过 |
 | P-07c | 已验收 | [K1–K8](specs/calendar.md) 自动生成每日刷新、活动边界与芯片排班。[新旧样本对照及界面测试](https://github.com/IceChestnut/maa-harness/actions/runs/49830596813)通过 |
 | P-07d | 已验收 | [D1–D6](specs/multiday.md) 将材料缺口与每日上线建议关联。[跨日进度、补齐与重新缺货](../tests/agenda.rs)及 [TUI 任务页](../src/tui/history.rs)通过离线验证 |
-| P-07e | 待办 | 根据理智和基建等约束计算下次唤醒，资料不足时回退固定时段 |
+| P-07e | 已验收 | [E1–E7](specs/wake.md) 覆盖理智、基建、固定时刻兜底、跨午夜与信息时效。[4,320 种窗口投影对照](../src/timeline/wake.rs)与[回放一致性验证](../tests/wake_cli.rs)通过 |
 | P-07f | 待办 | 长期离线评测，比较不同策略的满理智时长与目标完成情况 |
 
-**下一步** P-07e 先制定动态唤醒规则，用合成理智与基建时刻检验如何合并上线点、遵守允许时段并在数据不足时回退。P-07d 仍按输入时刻生成计划。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** P-07f 先约定场景数据、策略比较方法和评测指标。当前固定上线点仍是回放输入，不能把建议当作实际执行结果。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
@@ -50,6 +50,7 @@
 | [ADR-008](decisions/008-virtual-clock.md) | 将业务时间与真实耗时分开 | 离线推进时间不会改变 Worker 超时与界面刷新 |
 | [ADR-009](decisions/009-game-calendar.md) | 按游戏日及活动窗口生成事件 | 日历与维护状态、可代理条件共同限制选关 |
 | [ADR-010](decisions/010-resource-agenda.md) | 按材料缺口跟踪跨日任务 | 建议次数不算实际进度 |
+| [ADR-011](decisions/011-wake-policy.md) | 分离唤醒建议与实际调度 | 回放只用当时已知的信号，不改变实际执行时间 |
 
 ## 怎样更新
 

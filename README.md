@@ -4,7 +4,7 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [多日计划](docs/specs/multiday.md) · [多日回放](docs/specs/virtual-clock.md) · [备料与选关](docs/specs/reserves.md)
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [唤醒建议](docs/specs/wake.md) · [多日计划](docs/specs/multiday.md) · [多日回放](docs/specs/virtual-clock.md) · [备料与选关](docs/specs/reserves.md)
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
@@ -36,6 +36,20 @@
 | `B` | 阵容与养成 | 暂停并查看内置 Box 匹配报告。上下键选择作业，按 `B` 或 Esc 返回，按空格继续 |
 | `P` | 备料与选关 | 暂停并查看独立储备样本。按 Tab 对比活动期与无活动期，按 `P` 或 Esc 返回 |
 | `T` | 多日时间线 | 暂停并查看 7 天回放。Tab 切换时间线与材料任务，上下键逐条查看，Home / End 跳至首尾，按 `T` 或 Esc 返回 |
+
+## 估算下次上线时间
+
+```sh
+./maa-harness next-wake
+./maa-harness next-wake --json
+./maa-harness next-wake examples/wake/demo.json
+```
+
+前两条直接使用内置的[合成快照](examples/wake/demo.json)。示例在 12:10 结束本次上线，剩余 72/135 理智，预计 18:28 回满。基建最晚 18:40 收取。按提前 10 分钟、相邻 20 分钟内合并的设置，建议 **18:18** 一次处理。
+
+可在本地修改观察时刻、允许时段和固定上线点。若部分信息缺失或过期，程序同时考虑可用信号与固定点。两项都不可用则回退到允许时段内的固定点。如果最短间隔或允许时段导致无法准时处理，会报告预计超期分钟数。见[唤醒规格](docs/specs/wake.md)。
+
+此命令只计算建议。它不会读取系统账号、唤醒设备、创建定时任务或修改 Hermes。基建截止时刻由输入提供。TUI 时间线、普通回放和多日计划均会展示当时能算出的建议，实际回放仍按样本规定的时刻进行。
 
 ## 离线回放 7 天或 30 天
 

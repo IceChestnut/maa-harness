@@ -102,6 +102,9 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<ExitCode> {
                 if let Some(n) = change.spent {
                     println!("  理智消耗  {n}");
                 }
+                if let Some(due) = change.base_due {
+                    println!("  基建最晚收取  {due}");
+                }
                 for (item, n) in change.drops {
                     println!("  掉落入库  {item} +{n}");
                 }
@@ -127,6 +130,9 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<ExitCode> {
                 } else if let Some(n) = tick.pending_chip_types {
                     println!("  待补芯片  {n} 种");
                 }
+            }
+            if let Some(next) = &tick.next_wake {
+                println!("  {}", crate::next_wake::summary(next));
             }
         }
         if let Some(s) = report.sanity {
@@ -159,6 +165,9 @@ fn print_agenda(agenda: &timeline::Agenda) {
                 d.item.as_deref().unwrap_or(""),
                 explain(d.reason)
             );
+            if let Some(next) = &visit.next_wake {
+                println!("    {}", crate::next_wake::summary(next));
+            }
         }
     }
     println!("\n期末任务 · 只按库存变化计进度");
