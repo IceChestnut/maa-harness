@@ -1,0 +1,41 @@
+{
+  "scenarios": [
+    {
+      "name": "活动切换与芯片轮换",
+      "start": "2026-12-16T04:00:00+08:00",
+      "days": 7,
+      "logins": ["08:00","14:00","20:00"],
+      "sanity": {"current":85,"max":135},
+      "wake": {
+        "allowed":[{"start":"07:00","end":"23:00"}],
+        "min_interval_minutes":60,"lead_minutes":10,"merge_minutes":20,"max_age_minutes":30
+      },
+      "actions": {"cost":18,"yield_per_run":1,"max_runs":6,"base_cycle_minutes":480},
+      "calendar": {
+        "reset_at":"04:00",
+        "chip_days":{"PR-C-2":[3,4],"PR-D-1":[5,6],"PR-D-2":[5,6]},
+        "events":[{"id":"demo","start":"2026-12-16T04:00:00+08:00","end":"2026-12-17T08:00:00+08:00","stages":["EV-6","EV-7","EV-8"]}]
+      },
+      "changes":[{"at":"2026-12-16T14:00:00+08:00","grants":{"晶簇样本":1}}]
+    },
+    {
+      "name": "小理智池与稀疏上线",
+      "start":"2026-12-17T00:00:00+08:00","days":1,
+      "logins":["00:00","12:00"],
+      "sanity":{"current":40,"max":40},
+      "wake":{"min_interval_minutes":60,"merge_minutes":0,"lead_minutes":0,"max_age_minutes":0},
+      "actions":{"cost":10,"yield_per_run":1,"max_runs":4,"base_cycle_minutes":360},
+      "snapshot":{
+        "period":"off",
+        "box":{"operators":[],"copilots":[]},
+        "costs":{},
+        "inventory":{"芯片":0,"固源岩":0},
+        "stock_targets":{"芯片":12},
+        "routes":[
+          {"stage":"PR","kind":"chip","item":"芯片","open":true,"auto_deploy":true},
+          {"stage":"1-7","kind":"regular","item":"固源岩","open":true,"auto_deploy":true}
+        ]
+      }
+    }
+  ]
+}
