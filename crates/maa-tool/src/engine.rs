@@ -17,6 +17,37 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Maximum number of events returned by one [`Engine::events`] call.
 pub const MAX_EVENTS_PER_PAGE: usize = 1000;
 
+/// Tunables for retention, capacity and validation limits of an [`Engine`].
+#[derive(Clone, Debug)]
+pub struct EngineConfig {
+    /// How long a finished job record (and its idempotency record) is kept.
+    /// `Duration::ZERO` keeps records forever.
+    pub job_retention: Duration,
+    /// Soft cap on retained job records; the oldest finished job is evicted first.
+    pub max_jobs: usize,
+    /// Maximum number of events stored for one job; further events are dropped.
+    pub max_events_per_job: usize,
+    /// Maximum number of tasks accepted in one job.
+    pub max_tasks_per_job: usize,
+    /// Maximum serialized JSON size of one task's params, in bytes.
+    pub max_params_bytes: usize,
+    /// Wall-clock limit for one job; a job that exceeds it ends as `unknown`.
+    pub job_timeout: Option<Duration>,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            job_retention: Duration::from_secs(30 * 60),
+            max_jobs: 1024,
+            max_events_per_job: 10_000,
+            max_tasks_per_job: 16,
+            max_params_bytes: 64 * 1024,
+            job_timeout: None,
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -49,6 +80,7 @@ pub struct Engine {
 
 struct EngineInner {
     backend: Arc<dyn Backend>,
+    config: EngineConfig,
     next_job: AtomicU64,
     state: Mutex<EngineState>,
 }
@@ -63,6 +95,8 @@ struct DeviceSlot {
     state: DeviceState,
     active_job: Option<JobId>,
     last_heartbeat_ms: Option<u64>,
+    /// Serialises device-level operations (connect/disconnect/submit/screenshot).
+    op: Arc<Mutex<()>>,
 }
 
 impl DeviceSlot {
@@ -87,6 +121,7 @@ struct JobSlot {
     device_id: DeviceId,
     tasks: Vec<TaskSpec>,
     cancel: Arc<AtomicBool>,
+    timed_out: AtomicBool,
     data: Mutex<JobData>,
     done: Condvar,
 }
@@ -124,6 +159,11 @@ impl JobSlot {
             ended_at_ms: data.ended_at_ms,
             updated_at_ms: data.updated_at_ms,
             last_event_at_ms: data.last_event_at_ms,
+            elapsed_ms: data.started_at_ms.map(|started| {
+                data.ended_at_ms
+                    .unwrap_or_else(now_ms)
+                    .saturating_sub(started)
+            }),
             events_cursor: data.events.len() as u64,
             result_summary: data.result_summary.clone(),
             error: data.error.clone(),
@@ -138,6 +178,11 @@ impl JobSlot {
 
 impl Engine {
     pub fn new(backend: Arc<dyn Backend>) -> Result<Self, ToolError> {
+        Self::with_config(backend, EngineConfig::default())
+    }
+
+    /// Build an engine with explicit [`EngineConfig`] limits.
+    pub fn with_config(backend: Arc<dyn Backend>, config: EngineConfig) -> Result<Self, ToolError> {
         let mut devices = BTreeMap::new();
         for id in backend.devices() {
             if devices
@@ -147,6 +192,7 @@ impl Engine {
                         state: DeviceState::Idle,
                         active_job: None,
                         last_heartbeat_ms: None,
+                        op: Arc::new(Mutex::new(())),
                     },
                 )
                 .is_some()
@@ -159,6 +205,7 @@ impl Engine {
         Ok(Self {
             inner: Arc::new(EngineInner {
                 backend,
+                config,
                 next_job: AtomicU64::new(0),
                 state: Mutex::new(EngineState {
                     devices,
@@ -174,7 +221,8 @@ impl Engine {
     }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
-        let state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock().unwrap();
+        prune_expired(&mut state, &self.inner.config);
         state
             .devices
             .iter()
@@ -183,7 +231,8 @@ impl Engine {
     }
 
     pub fn device_status(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
-        let state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock().unwrap();
+        prune_expired(&mut state, &self.inner.config);
         state
             .devices
             .get(device_id)
@@ -192,8 +241,11 @@ impl Engine {
     }
 
     pub fn connect(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
+        let op = self.device_op(device_id)?;
+        let _guard = op.lock().unwrap();
         {
             let mut state = self.inner.state.lock().unwrap();
+            prune_expired(&mut state, &self.inner.config);
             let slot = state
                 .devices
                 .get_mut(device_id)
@@ -231,8 +283,11 @@ impl Engine {
     }
 
     pub fn disconnect(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
+        let op = self.device_op(device_id)?;
+        let _guard = op.lock().unwrap();
         {
-            let state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock().unwrap();
+            prune_expired(&mut state, &self.inner.config);
             let slot = state
                 .devices
                 .get(device_id)
@@ -262,18 +317,35 @@ impl Engine {
         &self,
         device_id: &DeviceId,
         tasks: Vec<TaskSpec>,
-        idempotency_key: Option<&str>,
+        idempotency_key: &str,
     ) -> Result<SubmitResult, ToolError> {
         if tasks.is_empty() {
             return Err(ToolError::InvalidParams(
                 "a job needs at least one task".into(),
             ));
         }
+        if tasks.len() > self.inner.config.max_tasks_per_job {
+            return Err(ToolError::InvalidParams(format!(
+                "a job accepts at most {} tasks",
+                self.inner.config.max_tasks_per_job
+            )));
+        }
+        let capabilities = self.inner.backend.capabilities();
         for task in &tasks {
             if task.task_type.trim().is_empty() {
                 return Err(ToolError::InvalidParams(
                     "task type must not be empty".into(),
                 ));
+            }
+            if !capabilities
+                .task_types
+                .iter()
+                .any(|kind| kind == &task.task_type)
+            {
+                return Err(ToolError::InvalidParams(format!(
+                    "unknown task type: {}",
+                    task.task_type
+                )));
             }
             if !(task.params.is_null() || task.params.is_object()) {
                 return Err(ToolError::InvalidParams(format!(
@@ -281,20 +353,27 @@ impl Engine {
                     task.task_type
                 )));
             }
-        }
-        let key = match idempotency_key {
-            Some(key) if key.trim().is_empty() => {
-                return Err(ToolError::InvalidParams(
-                    "idempotency_key must not be empty".into(),
-                ));
+            let size = serde_json::to_vec(&task.params)
+                .map(|bytes| bytes.len())
+                .unwrap_or(usize::MAX);
+            if size > self.inner.config.max_params_bytes {
+                return Err(ToolError::InvalidParams(format!(
+                    "params for task {} exceed {} bytes",
+                    task.task_type, self.inner.config.max_params_bytes
+                )));
             }
-            other => other.map(str::to_owned),
-        };
+        }
+        if idempotency_key.trim().is_empty() {
+            return Err(ToolError::InvalidParams(
+                "idempotency_key must not be empty".into(),
+            ));
+        }
 
+        let op = self.device_op(device_id)?;
+        let _guard = op.lock().unwrap();
         let mut state = self.inner.state.lock().unwrap();
-        if let Some(key) = &key
-            && let Some(record) = state.idempotency.get(key)
-        {
+        prune_expired(&mut state, &self.inner.config);
+        if let Some(record) = state.idempotency.get(idempotency_key) {
             if record.device_id != *device_id || record.tasks != tasks {
                 return Err(ToolError::IdempotencyConflict);
             }
@@ -345,6 +424,7 @@ impl Engine {
             device_id: device_id.clone(),
             tasks,
             cancel: Arc::new(AtomicBool::new(false)),
+            timed_out: AtomicBool::new(false),
             data: Mutex::new(JobData {
                 state: JobState::Queued,
                 task_states: vec![TaskState::Pending; task_count],
@@ -360,16 +440,15 @@ impl Engine {
             done: Condvar::new(),
         });
         state.jobs.insert(job_id.clone(), slot.clone());
-        if let Some(key) = &key {
-            state.idempotency.insert(
-                key.clone(),
-                IdempotencyRecord {
-                    device_id: device_id.clone(),
-                    tasks: slot.tasks.clone(),
-                    job_id: job_id.clone(),
-                },
-            );
-        }
+        state.idempotency.insert(
+            idempotency_key.to_owned(),
+            IdempotencyRecord {
+                device_id: device_id.clone(),
+                tasks: slot.tasks.clone(),
+                job_id: job_id.clone(),
+            },
+        );
+        enforce_job_cap(&mut state, &self.inner.config);
         drop(state);
 
         if let Err(error) = self.spawn_worker(&slot) {
@@ -406,7 +485,11 @@ impl Engine {
                 }
                 let sink: Arc<dyn JobSink> = Arc::new(EngineSink {
                     slot: thread_slot.clone(),
+                    max_events: inner.config.max_events_per_job,
                 });
+                if let Some(timeout) = inner.config.job_timeout {
+                    spawn_timeout_watchdog(&inner, &thread_slot, timeout);
+                }
                 let request = RunRequest {
                     job_id: thread_slot.id.clone(),
                     device_id: thread_slot.device_id.clone(),
@@ -485,6 +568,8 @@ impl Engine {
 
     pub fn cancel_job(&self, job_id: &JobId) -> Result<JobStatus, ToolError> {
         let slot = self.slot(job_id)?;
+        let op = self.device_op(&slot.device_id)?;
+        let _guard = op.lock().unwrap();
         {
             let mut state = self.inner.state.lock().unwrap();
             let data = slot.data.lock().unwrap();
@@ -503,8 +588,11 @@ impl Engine {
     }
 
     pub fn screenshot(&self, device_id: &DeviceId) -> Result<Vec<u8>, ToolError> {
+        let op = self.device_op(device_id)?;
+        let _guard = op.lock().unwrap();
         {
-            let state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock().unwrap();
+            prune_expired(&mut state, &self.inner.config);
             let device = state
                 .devices
                 .get(device_id)
@@ -523,22 +611,36 @@ impl Engine {
     }
 
     fn slot(&self, job_id: &JobId) -> Result<Arc<JobSlot>, ToolError> {
-        let state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock().unwrap();
+        prune_expired(&mut state, &self.inner.config);
         state
             .jobs
             .get(job_id)
             .cloned()
             .ok_or_else(|| ToolError::JobNotFound(job_id.clone()))
     }
+
+    fn device_op(&self, device_id: &DeviceId) -> Result<Arc<Mutex<()>>, ToolError> {
+        let state = self.inner.state.lock().unwrap();
+        state
+            .devices
+            .get(device_id)
+            .map(|slot| slot.op.clone())
+            .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))
+    }
 }
 
 struct EngineSink {
     slot: Arc<JobSlot>,
+    max_events: usize,
 }
 
 impl JobSink for EngineSink {
     fn event(&self, event: BackendEvent) {
         let mut data = self.slot.data.lock().unwrap();
+        if data.events.len() >= self.max_events {
+            return;
+        }
         let now = now_ms();
         let seq = data.events.len() as u64 + 1;
         data.events.push(Event {
@@ -562,6 +664,12 @@ impl JobSink for EngineSink {
 }
 
 fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
+    let outcome =
+        if slot.timed_out.load(Ordering::SeqCst) && matches!(outcome, RunOutcome::Cancelled) {
+            RunOutcome::Unknown(ErrorInfo::new("job_timeout", "job exceeded its time limit"))
+        } else {
+            outcome
+        };
     let now = now_ms();
     let mut state = inner.state.lock().unwrap();
     let mut data = slot.data.lock().unwrap();
@@ -598,4 +706,80 @@ fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
         device.last_heartbeat_ms = Some(now);
     }
     slot.done.notify_all();
+}
+
+fn spawn_timeout_watchdog(inner: &Arc<EngineInner>, slot: &Arc<JobSlot>, timeout: Duration) {
+    let inner = inner.clone();
+    let slot = slot.clone();
+    thread::spawn(move || {
+        let deadline = Instant::now() + timeout;
+        let mut data = slot.data.lock().unwrap();
+        while !data.state.is_terminal() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let (guard, _) = slot.done.wait_timeout(data, deadline - now).unwrap();
+            data = guard;
+        }
+        if data.state.is_terminal() {
+            return;
+        }
+        drop(data);
+        slot.timed_out.store(true, Ordering::SeqCst);
+        slot.cancel.store(true, Ordering::SeqCst);
+        let _ = inner.backend.cancel(&slot.id);
+    });
+}
+
+fn prune_expired(state: &mut EngineState, config: &EngineConfig) {
+    let ttl_ms = config.job_retention.as_millis() as u64;
+    if ttl_ms == 0 {
+        return;
+    }
+    let now = now_ms();
+    let expired: Vec<JobId> = state
+        .jobs
+        .iter()
+        .filter(|(_, job)| {
+            let data = job.data.lock().unwrap();
+            data.state.is_terminal()
+                && data
+                    .ended_at_ms
+                    .unwrap_or(data.updated_at_ms)
+                    .saturating_add(ttl_ms)
+                    <= now
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &expired {
+        state.jobs.remove(id);
+    }
+    if !expired.is_empty() {
+        let jobs = &state.jobs;
+        state
+            .idempotency
+            .retain(|_, record| jobs.contains_key(&record.job_id));
+    }
+}
+
+fn enforce_job_cap(state: &mut EngineState, config: &EngineConfig) {
+    while state.jobs.len() > config.max_jobs {
+        let mut victim: Option<(JobId, u64)> = None;
+        for (id, job) in &state.jobs {
+            let data = job.data.lock().unwrap();
+            if !data.state.is_terminal() {
+                continue;
+            }
+            let ended = data.ended_at_ms.unwrap_or(data.updated_at_ms);
+            if victim.as_ref().is_none_or(|(_, at)| ended < *at) {
+                victim = Some((id.clone(), ended));
+            }
+        }
+        let Some((id, _)) = victim else {
+            break;
+        };
+        state.jobs.remove(&id);
+        state.idempotency.retain(|_, record| record.job_id != id);
+    }
 }

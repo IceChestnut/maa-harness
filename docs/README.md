@@ -1,6 +1,6 @@
 # 开发进度
 
-更新于 2026-12-19 · **P-07f 长期离线策略评测进行中** · **P-08 MaaCore MCP daemon 进行中（maa-tool 核心已落地）**。仅使用合成数据，未连接真实游戏。
+更新于 2026-12-20 · **P-07f 长期离线策略评测进行中** · **P-08 MaaCore MCP daemon 进行中（maa-tool 核心已加固）**。仅使用合成数据，未连接真实游戏。
 
 从这里查看进度和下一步。操作命令见[项目首页](../README.md)，长期目标见[产品规格](specs/product.md)。[最初的技术规格](../README.txt)保留立项时的需求，后续变更由下方决策记录和分阶段验收表说明。
 
@@ -33,9 +33,9 @@
 | P-07d | 已验收 | [D1–D6](specs/multiday.md) 将材料缺口与每日上线建议关联。[跨日进度、补齐与重新缺货](../tests/agenda.rs)及 [TUI 任务页](../src/tui/history.rs)通过离线验证 |
 | P-07e | 已验收 | [E1–E7](specs/wake.md) 覆盖理智、基建、固定时刻兜底、跨午夜与信息时效。[4,320 种窗口投影对照](../src/timeline/wake.rs)与[回放一致性验证](../tests/wake_cli.rs)通过 |
 | P-07f | 进行中 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成 |
-| P-08 | 进行中 | [设计稿](specs/maa-core-mcp.md) 与 [ADR-013](decisions/013-maa-core-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试；MaaCore 原生适配器与 `maa-core-mcp` 未开始 |
+| P-08 | 进行中 | [设计稿](specs/maa-core-mcp.md) 与 [ADR-013](decisions/013-maa-core-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约（必填幂等键、`EngineConfig` 保留期/容量/超时、每设备串行化、`elapsed_ms`）；MaaCore 原生适配器与 `maa-core-mcp` 未开始 |
 
-**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 继续实现 MaaCore 原生适配器与 `maa-core-mcp` daemon。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 

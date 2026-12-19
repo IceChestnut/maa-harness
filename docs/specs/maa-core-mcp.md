@@ -5,6 +5,8 @@
 ## 实现状态
 
 - 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
+- 2026-12-20：核心契约加固——`EngineConfig` 增加 job 保留期、job 数上限、每 job 事件上限、任务数/参数大小上限与单 job 超时；`submit` 的 `idempotency_key` 必填；每设备操作串行化；新增 `JobStatus.elapsed_ms` 与 `DeviceState` 的 `Loading`/`Reconnecting`/`Restarting`；`ToolError` 可序列化为 `{code, message, details?}`。新增 7 个集成测试（共 19 个）。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（132 个测试）与 `cargo clippy --locked -p maa-tool --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - 尚未实现：MaaCore 原生 FFI 与资源管理、worker/心跳、`maa-core-mcp` daemon 与 Streamable HTTP 适配。
 

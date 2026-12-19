@@ -150,6 +150,9 @@ pub struct JobStatus {
     pub updated_at_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_event_at_ms: Option<u64>,
+    /// Milliseconds since the job started; `None` before it starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
     /// Number of events recorded so far; pass it to `events` to continue.
     pub events_cursor: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,11 +196,14 @@ pub struct EventPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceState {
+    Loading,
     Idle,
     Connecting,
     Ready,
     Running,
     Stopping,
+    Reconnecting,
+    Restarting,
     Disconnected,
     Error,
 }
@@ -237,6 +243,38 @@ impl ToolError {
             Self::InvalidCursor { .. } => "INVALID_CURSOR",
             Self::Backend(_) => "BACKEND_ERROR",
         }
+    }
+
+    /// Structured details for MCP error payloads, when the error carries any.
+    pub fn details(&self) -> Option<Value> {
+        match self {
+            Self::DeviceBusy { device_id, job_id } => Some(serde_json::json!({
+                "device_id": device_id.as_str(),
+                "job_id": job_id.as_str(),
+            })),
+            Self::InvalidCursor { cursor, total } => {
+                Some(serde_json::json!({"cursor": cursor, "total": total}))
+            }
+            _ => None,
+        }
+    }
+
+    /// The `{code, message, details?}` object an MCP adapter returns.
+    pub fn to_json(&self) -> Value {
+        let mut value = serde_json::json!({"code": self.code(), "message": self.to_string()});
+        if let Some(details) = self.details() {
+            value["details"] = details;
+        }
+        value
+    }
+}
+
+impl Serialize for ToolError {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.to_json().serialize(serializer)
     }
 }
 

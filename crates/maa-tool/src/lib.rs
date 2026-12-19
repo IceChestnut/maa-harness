@@ -12,7 +12,7 @@ pub mod fake;
 pub mod model;
 
 pub use backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
-pub use engine::{Engine, MAX_EVENTS_PER_PAGE, SubmitResult, WaitResult};
+pub use engine::{Engine, EngineConfig, MAX_EVENTS_PER_PAGE, SubmitResult, WaitResult};
 pub use fake::{FakeBackend, FakeMode};
 pub use model::{
     DeviceId, DeviceState, DeviceStatus, ErrorInfo, Event, EventPage, JobId, JobState, JobStatus,
