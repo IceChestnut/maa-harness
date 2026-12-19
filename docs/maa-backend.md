@@ -23,3 +23,7 @@
 - Windows 可用 `winget install maa-cli`，命令名为 `maa-cli`。另需安装匹配架构的 VC++ 运行库、MaaCore 和资源，显式配置模拟器的 `adb_path` 与 `address`，避免连到其他设备。[安装](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/install.md#L44-L56) · [依赖](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/install.md#L146-L160) · [命令名](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/usage.md#L1-L9) · [连接](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/config.md#L307-L318)
 - 若计划任务运行 `maa-cli run daily`，可将 `maa-cli dir config` 所示目录下的 `tasks/daily.json` 作为明确管理的目标。先备份、验证唯一的 `Fight` 和实际生效的 `params.stage`、`params.stone`，再原子替换。遇到条件变体或同名不同格式文件时先消除歧义。此方案只覆盖该 CLI 任务。[文件结构](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/config.md#L3-L26) · [条件变体](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/config.md#L63-L80) · [运行方式](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-cli/docs/zh-CN/usage.md#L70-L72)
 - 三星之外还要确认关卡能被 `Fight` 导航。该版本文档列出当期 SS 活动后三关，并要求加载活动导航资源。应检查 [StageActivityV2](https://api.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json) 中本服当前支持的关卡，避免直接采用示例 `EX-8`。[导航范围](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.4/docs/zh-cn/protocol/integration.md#L143-L160)
+
+## 后续设计
+
+基于以上接口边界，[ADR-013](decisions/013-maa-core-mcp-daemon.md) 与 [P-08 规格](specs/maa-core-mcp.md) 记录了以常驻 HTTP MCP daemon 共享 MaaCore 的设计（尚未实现）。

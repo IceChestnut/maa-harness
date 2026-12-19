@@ -1,0 +1,183 @@
+# P-08 · MaaCore MCP daemon（设计稿）
+
+**设计稿，尚未实现** · 2026-12-19
+
+## 目标
+
+把 MaaCore 的有状态能力作为共享服务开放给多个 MCP 客户端，同时不破坏现有 `maa-harness` 离线路径。
+
+- 单例常驻 daemon 独占 MaaCore 资源、`AsstHandle`、ADB 连接与设备。
+- MCP 使用 Streamable HTTP；状态归 daemon，不归 MCP 会话。
+- 长任务异步化：提交立即返回 `job_id`；有界等待、查询、事件分页、取消。
+- 复用：底层库 `maa-tool` 提供 MaaCore 状态管理与调用封装；`maa-core-mcp` 只是 MCP 适配；`maa-harness` 保持现状。
+
+## 非目标
+
+- 不提供任意坐标点击、滑动、按键或通用图像识别原语。MaaCore 公开 C API 没有这些；需要时另用 MaaFramework（本规格不覆盖）。
+- 不替代 harness 的策略、护栏和证据核验；daemon 不修改日常配置，不把 `succeeded` 当作三星证据。
+- 不解决 M2-03 的禁碎石；不提供真实设备验收。
+- 不做 harness 的离线 MCP server（M3 另议）。
+- 不依赖外部 maa-cli 进程；MaaCore 的定位、安装与资源版本管理作为仓库内部功能（类似 maa-cli）。
+
+## 背景：MaaCore、MaaFramework 与 MaaMCP
+
+- **MaaCore**：《明日方舟》专用任务引擎。C API（[`AsstCaller.h`](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.4/include/AsstCaller.h)）提供 `AsstCreateEx`（注册原始消息回调）、`AsstConnect`、`AsstAppendTask`（返回任务 ID）、`AsstStart`/`AsstStop`、`AsstGetImage`（当前截图）、`AsstGetVersion` 等；任务类型包括 `StartUp`、`CloseDown`、`Fight`、`Recruit`、`Infrast`、`Mall`、`Award`、`Roguelike`、`Copilot`、`SSSCopilot`、`Depot`、`OperBox`、`Reclamation` 等。公开 C API 没有通用点击/滑动/按键/识别函数；资源任务里的 `ClickSelf`、`ClickRect` 是内部动作。
+- **MaaFramework**：同一社区（MaaXYZ）基于 MAA 开发经验完全重写的通用图像识别自动化框架（Controller / Resource / Tasker / Context / Agent），与 MaaCore 代码独立、互不依赖，不含方舟任务。
+- **MaaMCP**：基于 MaaFramework 的 MCP 服务器，暴露 Android / Windows 通用设备自动化原语；不是 MaaCore 任务层的 MCP。
+- 因此 MaaCore 的 MCP 化需要自己写适配层（本规格）；通用原语若需要，另行组合 MaaFramework。
+
+## 工作区与模块边界
+
+仓库使用 Cargo workspace（类比 C# 的 solution）。根 package 仍是 `maa-harness`：
+
+```text
+maa-harness/                         ← 仓库根 = workspace 根
+├─ Cargo.toml                        ← [package] maa-harness + [workspace]
+├─ src/ tests/ examples/ docs/       ← 现有 harness，不动
+└─ crates/
+   ├─ maa-tool/                      ← 纯库：MaaCore 状态 + 调用封装
+   │   └─ src/lib.rs
+   └─ maa-core-mcp/                  ← 库 + bin：MCP Streamable HTTP daemon
+       └─ src/{main.rs, lib.rs}
+```
+
+依赖方向（单向、无环）：
+
+```text
+maa-core-mcp ──► maa-tool ──► MaaCore C API（运行时 dlopen）
+maa-harness  ──► maa-tool          （仅当 harness 以后内嵌真实执行时）
+maa-core-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户端时）
+```
+
+| 模块 | 内容 |
+| --- | --- |
+| `maa-tool` | MaaCore 动态库加载、资源加载与版本、`AsstHandle` 实例、ADB 连接、心跳与重连、设备状态机、独占租约、任务队列、job 状态、原始回调事件、`AsstGetImage` 截图 |
+| `maa-core-mcp` | MCP Streamable HTTP、工具/资源适配、鉴权与 scope、审计、幂等键映射、daemon 入口与配置 |
+| `maa-harness` | 现有离线沙箱、`Policy`/`Session`、`Activity`/`Store`、护栏、规划与评测、证据核验；暂不改 |
+
+`maa-tool` 对外概念（示意）：`Engine`（拥有资源与设备）、`DeviceStatus`、`JobId`、`JobStatus`、`EventPage`，方法 `submit` / `job` / `events` / `cancel` / `screenshot` / `subscribe`。内部用一个专用线程或 actor 持有 `AsstHandle`（比裸 `Mutex` 更适合状态机、取消与回调转发）；对外同步 API 即可，daemon 需要异步时再包一层。`maa-tool` 不包含 MCP/HTTP，也不包含 harness 的策略与禁碎石规则。
+
+## 运行形态
+
+- **单例常驻 daemon**：`maa-core-mcp` 二进制（具体命令名实现时定）；同机只允许一个实例（单实例锁）。
+- **传输**：MCP Streamable HTTP，端点 `POST /mcp`；`initialize` 响应带 `Mcp-Session-Id`，后续请求带 `MCP-Protocol-Version`；可选 `GET /mcp` 用于 SSE 服务端消息、`DELETE /mcp` 结束会话。校验 `Origin`，默认只监听 `127.0.0.1`；非本机访问需要 TLS 与鉴权（首版不做）。
+- **可选 stdio 桥**：给只支持 stdio 的 MCP 客户端使用，`stdio → HTTP` 转发；桥不持有任何状态、不加载 MaaCore。
+- **启动**：HTTP 先起，`initialize` 秒回；MaaCore 资源在后台加载（状态 `loading`），`maa_get_capabilities` / `maa_list_devices` 反映加载进度。避免客户端连接超时。
+- **配置**（服务端持有，客户端不可传）：监听地址/端口、token、MaaCore 资源目录/版本、设备 profile（ADB 路径、地址、连接配置、client type 等）、超时与保留期。客户端只引用 `device_id`，不能传任意路径或命令。
+- **日志**：写 stderr/文件；不能污染 stdout（stdio 桥同理）。**优雅退出**；部署可用用户级服务（systemd user / launchd / Windows 服务或登录启动），具体实现阶段确定。
+
+## 设备状态机与独占
+
+```text
+Loading → Idle → Connecting → Ready ⇄ Running
+                                │        ├─ cancel → Stopping → Ready
+                                │        ├─ 心跳失败/断线 → Reconnecting（活跃 job → unknown）
+                                │        └─ worker 崩溃 → Restarting（活跃 job → unknown）
+                                └─ Error / Disconnected
+```
+
+- 每设备一个 actor（拥有 `AsstHandle` + 命令队列），所有操作串行；回调从 MaaCore 原生线程来，经 channel 进入设备 actor/事件总线，不在回调线程做阻塞操作。
+- **独占租约**：一个设备同一时刻只有一个活跃 job；重复 `submit` → `DEVICE_BUSY`（返回当前 `job_id`）；默认不排队，若将来支持队列须显式配置并返回位置。`screenshot` 等也走同一租约或仅在 `Idle` 允许。
+- **心跳与重连**：周期性检查连接（`AsstConnected` / ADB 状态），失败计数后标记断开；重连后只接受新 job，不恢复、不重放旧 job。
+- **Worker**：每个资源版本一个常驻 worker；`AsstLoadResource` 每进程/版本只做一次；worker 崩溃由 daemon 重启并重新加载资源；已收 job 记录保留。
+- **跨进程**：daemon 单实例锁 + 按设备的协作文件锁；文档提醒不要同时用 MAA GUI 或其他工具操作同一模拟器（别的程序不会遵守我们的锁）。
+
+## 任务与 job 模型
+
+一次 `submit_job` 对应一个 job，包含一个或多个按顺序执行的 MaaCore 任务。job 字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `job_id` | 不透明唯一 ID |
+| `device_id` | 设备 |
+| `state` | `queued` / `running` / `succeeded` / `failed` / `cancelled` / `unknown` |
+| `tasks[]` | 每个 task 的类型与状态（由 `TaskChainStart/Completed/Error/Stopped` 等映射） |
+| `created_at` / `started_at` / `ended_at` / `updated_at` | 时间戳 |
+| `elapsed_ms` | 从开始计时 |
+| `last_event_at` | 最近事件时间，用于判断是否还在活动 |
+| `events_cursor` | 当前事件游标；用 `get_job_events` 分页拉取 |
+| `result_summary` | 终态摘要（**不是证据**） |
+| `error` | 结构化错误 `{code, message}` |
+
+状态机：`queued → running → succeeded / failed / cancelled / unknown`。
+
+- **幂等**：`submit_job` 必带 `idempotency_key`；同 key + 同 payload 返回同一 job；同 key 不同 payload 报错；保留期 ≥ job 保留期。
+- **等待**：`wait_job(job_id, timeout_ms)` 有界阻塞，建议默认 10–30 秒、服务端设上限；终态或超时返回（超时返回 `running` + `timed_out: true`）。`get_job` / `wait_job` 幂等可重试。若客户端带 `progressToken`，可在等待期间发 `notifications/progress`；非必须。
+- **预计时间**：不返回承诺的 ETA；可选 `eta_hint_seconds` 仅作提示。以 `elapsed_ms`、`last_event_at`、`progress` 为准，避免 agent 把估计当事实。
+- **取消**：MCP `notifications/cancelled` 只取消这次请求，不等于取消 job；必须显式 `cancel_job`。取消与完成竞态时返回最终状态。
+- **事件**：`get_job_events(job_id, cursor, limit)` 按游标分页返回原始回调；默认摘要，原始事件按需取；单页与缓冲区有上限。
+- **断线/崩溃/超时**：job → `unknown`，保留已收事件；不自动重试、不自动恢复，由客户端对账。
+- **归属**：job 归 daemon，不归 MCP 会话；客户端重连或换会话后仍可查询（鉴权范围内）。
+- **保留期**：job 记录与事件保留 TTL（可配置，默认值实现时定）；过期返回 `JOB_NOT_FOUND`。
+- **结果语义**：`succeeded` 只表示任务链正常结束，不是三星证据，也不授权修改日常配置。
+
+## MCP 工具（草案）
+
+| 工具 | 输入 | 返回 | 错误 |
+| --- | --- | --- | --- |
+| `maa_get_capabilities` | — | daemon 版本、MaaCore 版本、资源版本、可用任务类型、加载状态 | — |
+| `maa_list_devices` | — | `device_id`、状态、租约/job、`last_heartbeat` | — |
+| `maa_get_device_status` | `device_id` | 状态、租约、心跳、当前 job | `NOT_FOUND` |
+| `maa_connect` | `device_id` | 连接状态 | `NOT_FOUND`、连接失败 |
+| `maa_submit_job` | `device_id`、`tasks[]`、`idempotency_key` | `job_id`、`state`、`created_at` | `DEVICE_BUSY`、`INVALID_PARAMS`、`NOT_CONNECTED` |
+| `maa_get_job` | `job_id` | `JobStatus` | `JOB_NOT_FOUND` |
+| `maa_wait_job` | `job_id`、`timeout_ms` | 终态或 `running` + `timed_out` | `JOB_NOT_FOUND` |
+| `maa_get_job_events` | `job_id`、`cursor`、`limit` | `events[]`、`next_cursor` | `JOB_NOT_FOUND`、`INVALID_CURSOR` |
+| `maa_cancel_job` | `job_id` | 最终/取消中状态 | `JOB_NOT_FOUND` |
+| `maa_screenshot` | `device_id` | 图像（MCP image content）或资源链接 | `NOT_CONNECTED`、`DEVICE_BUSY` |
+
+资源（可选）：`maa://devices`、`maa://jobs/{job_id}`、`maa://jobs/{job_id}/events`；支持 `resources/subscribe` 的客户端可收 `notifications/resources/updated`，否则轮询。
+
+错误统一为 `{code, message, details?}`；工具级失败用 MCP 工具结果的 `isError`，协议/参数错误用 JSON-RPC error。`DEVICE_BUSY` 返回当前 `job_id`。
+
+## 安全
+
+- 默认只绑 `127.0.0.1`；校验 `Origin`/`Host`（防 DNS rebinding）；Bearer token；非本机需 TLS 与鉴权，不在首版范围。
+- token 分 scope：只读（状态、事件、截图）与变更（`submit` / `cancel` / `connect`）；审计 JSONL（客户端标识、参数摘要、job、结果、时间）；脱敏 ADB 路径/token。
+- 客户端只能引用服务端配置的 device profile；不能传任意命令/路径/资源目录。
+- 任务参数按固定 MaaCore 版本的 schema 校验（未知字段拒绝）；限制 tasks 数、参数大小、事件/响应大小、最长 job 时长。
+- **禁碎石**：`Fight` 的 `stone` 固定为 0；`Copilot` 没有显式禁碎石开关（M2-03 受阻），不得宣称安全，M2-03 解除前 Copilot 入口默认关闭。
+- 任意坐标点击等原语不在本服务范围（MaaCore 公开 C API 没有）；若另接 MaaFramework 需单独的租约与权限设计。
+- 单设备单写者由 daemon 租约保证；跨进程靠单实例锁/文件锁；提醒不要与 MAA GUI 同时操作同一设备。
+
+## 与现有 maa-harness 的关系
+
+- 本次不修改 harness 代码与行为；`maa-core-mcp`、`maa-tool` 都是新增 crate；现有 CI 的 `cargo test --locked --workspace` 自动覆盖新包。
+- `Policy` 仍是决策接缝（`Offline` / `ChatClient` / 未来远程 agent）；`Sandbox::execute` 只是离线模拟执行，不是 MaaCore 的执行接缝。
+- 未来接入真实执行时需要（延迟做，不阻塞 daemon）：
+  - 执行接缝：把 `Session` 里的具体 `Sandbox` 抽象为后端接口；`Sandbox` 与 `MaaCoreBackend` 两个实现；`Session::advance` 拆出 `step(call)`。
+  - 异步适配：`maa-tool` job/事件 → harness 的 `Event`/`result_summary`；用 `copilot::verify` 独立核验原始事件后再更新 `Activity`。
+  - 可选：把纯函数证据判据、`clock`、`store` 通用件抽到共享 crate；不要把 `matching`/`reserves`/`timeline`/`tui` 等 harness 领域代码放进 `maa-tool`。
+- **运行期只有一个设备所有者**：daemon 常驻时，harness 应通过 MCP/本地 IPC 当客户端；harness 内嵌 `maa-tool` 时 daemon 不运行。两者同时链接 `maa-tool` 不共享运行时状态。
+
+## 测试与验收草案
+
+- **P8-1** 无本机 Rust 工具链：所有编译/格式/Clippy/测试在 GitHub CI；`cargo test --locked --workspace` 覆盖新 crate；MaaCore 运行时 dlopen，CI 无需原生库。
+- **P8-2** fake backend 契约测试：`initialize` / `tools/list` / `tools/call` 通过 JSON-RPC/HTTP 往返，脚本化 MCP 客户端可用。
+- **P8-3** 资源加载中 `initialize` 也能快速返回；capabilities/状态显示 `loading`；加载完成后变为 ready。
+- **P8-4** 资源每进程/版本只加载一次；多 job 复用同一 `AsstHandle`；不重复 `AsstLoadResource`。
+- **P8-5** 每设备一个活跃 job；并发 submit 第二个返回 `DEVICE_BUSY`（带当前 `job_id`）；终态后释放租约。
+- **P8-6** submit 立即返回；长任务不占用 HTTP 请求；`wait_job` 在 timeout 内返回 running，循环后能拿到终态；cancel 生效。
+- **P8-7** 幂等键：重复 submit 返回同一 job；同 key 不同 payload 报错。
+- **P8-8** 事件游标分页有序、可续传；换 MCP 会话后仍可查询 job。
+- **P8-9** 断线/超时/worker 崩溃：job=`unknown`，保留事件，不自动重试；重连后仅接受新 job。
+- **P8-10** 鉴权/Origin/本机绑定；无 token 拒绝；审计日志包含必要字段且不含敏感信息。
+- **P8-11** 现有 harness 的 113 个测试与 CLI 行为不变（回归基线）。
+- **P8-12** 真实设备（手工，macOS 上 Hermes 冒烟）：`hermes mcp add maa-core --url http://127.0.0.1:<port>/mcp` → 工具发现 → 调用 capabilities/status（有设备时再加只读任务）。Hermes 是 LLM 客户端，只作冒烟，不作确定性验收。
+- **P8-13** 三星/完成证据由客户端从原始事件独立核验；daemon 的 `succeeded` 不授权日常切换。
+
+## 未决事项
+
+- MaaCore 版本与资源钉法（仓库调研为 v6.23.4）；资源安装/更新/校验细节（类似 maa-cli 的 install/update）。
+- 设备/模拟器来源与真实设备验收（M2-03 禁碎石仍是真实推图闸门）。
+- `maa-tool` 的 FFI 方案：复用 maa-cli 的 Rust 绑定还是自写薄封装；许可证兼容。
+- token 分发、默认端口、job/事件保留期、`wait_job` 默认/上限、最长 job 时长等默认值。
+- harness 接入真实执行的方式（MCP 客户端 vs 内嵌 `maa-tool`）与时间。
+- 是否/何时需要 MaaFramework 的通用原语（点击/滑动/通用识别）以及独立权限模型。
+- stdio 桥是否保留（首版可后置）。
+
+## 参考
+
+- [MaaCore 接口调研](../maa-backend.md)
+- [ADR-001 独立 Harness](../decisions/001-independent-harness.md) · [ADR-003 证据核验](../decisions/003-maacore-evidence.md) · [ADR-005 进程与配置边界](../decisions/005-offline-boundaries.md) · [ADR-013 MCP daemon](../decisions/013-maa-core-mcp-daemon.md)
+- [MaaFramework](https://github.com/MaaXYZ/MaaFramework/) · [MaaMCP](https://github.com/MAA-AI/MaaMCP)
