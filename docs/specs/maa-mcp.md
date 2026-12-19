@@ -1,14 +1,15 @@
 # P-08 · MaaCore MCP daemon（设计稿）
 
-**进行中** · 2026-12-19 · maa-tool 核心已实现，maa-core-mcp 与原生适配器未开始
+**进行中** · 2026-12-20 · maa-tool 核心与 maa-mcp 首版 daemon 已实现，MaaCore 原生适配器未开始
 
 ## 实现状态
 
 - 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
 - 2026-12-20：核心契约加固——`EngineConfig` 增加 job 保留期、job 数上限、每 job 事件上限、任务数/参数大小上限与单 job 超时；`submit` 的 `idempotency_key` 必填；每设备操作串行化；新增 `JobStatus.elapsed_ms` 与 `DeviceState` 的 `Loading`/`Reconnecting`/`Restarting`；`ToolError` 可序列化为 `{code, message, details?}`。新增 7 个集成测试（共 19 个）。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（132 个测试）与 `cargo clippy --locked -p maa-tool --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：`crates/maa-mcp` 首版 daemon 落地——依赖 `maa-tool`，提供 MCP Streamable HTTP `POST /mcp`（`initialize` / `tools/list` / `tools/call`）、10 个 `maa_*` 工具、`Mcp-Session-Id` 会话与 `MCP-Protocol-Version` 校验、Bearer token（只读/变更 scope）、`Origin` 校验、JSONL 审计，以及 `--instance-lock` / `--audit-log` 入口；5 个 HTTP/协议集成测试。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（137 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
-- 尚未实现：MaaCore 原生 FFI 与资源管理、worker/心跳、`maa-core-mcp` daemon 与 Streamable HTTP 适配。
+- 尚未实现：MaaCore 原生 FFI 与资源管理、worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）。
 
 ## 目标
 
@@ -17,7 +18,7 @@
 - 单例常驻 daemon 独占 MaaCore 资源、`AsstHandle`、ADB 连接与设备。
 - MCP 使用 Streamable HTTP；状态归 daemon，不归 MCP 会话。
 - 长任务异步化：提交立即返回 `job_id`；有界等待、查询、事件分页、取消。
-- 复用：底层库 `maa-tool` 提供 MaaCore 状态管理与调用封装；`maa-core-mcp` 只是 MCP 适配；`maa-harness` 保持现状。
+- 复用：底层库 `maa-tool` 提供 MaaCore 状态管理与调用封装；`maa-mcp` 只是 MCP 适配；`maa-harness` 保持现状。
 
 ## 非目标
 
@@ -45,29 +46,29 @@ maa-harness/                         ← 仓库根 = workspace 根
 └─ crates/
    ├─ maa-tool/                      ← 纯库：MaaCore 状态 + 调用封装
    │   └─ src/lib.rs
-   └─ maa-core-mcp/                  ← 库 + bin：MCP Streamable HTTP daemon
+   └─ maa-mcp/                       ← 库 + bin：MCP Streamable HTTP daemon
        └─ src/{main.rs, lib.rs}
 ```
 
 依赖方向（单向、无环）：
 
 ```text
-maa-core-mcp ──► maa-tool ──► MaaCore C API（运行时 dlopen）
+maa-mcp ──► maa-tool ──► MaaCore C API（运行时 dlopen）
 maa-harness  ──► maa-tool          （仅当 harness 以后内嵌真实执行时）
-maa-core-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户端时）
+maa-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户端时）
 ```
 
 | 模块 | 内容 |
 | --- | --- |
 | `maa-tool` | MaaCore 动态库加载、资源加载与版本、`AsstHandle` 实例、ADB 连接、心跳与重连、设备状态机、独占租约、任务队列、job 状态、原始回调事件、`AsstGetImage` 截图 |
-| `maa-core-mcp` | MCP Streamable HTTP、工具/资源适配、鉴权与 scope、审计、幂等键映射、daemon 入口与配置 |
+| `maa-mcp` | MCP Streamable HTTP、工具/资源适配、鉴权与 scope、审计、幂等键映射、daemon 入口与配置 |
 | `maa-harness` | 现有离线沙箱、`Policy`/`Session`、`Activity`/`Store`、护栏、规划与评测、证据核验；暂不改 |
 
 `maa-tool` 对外概念（示意）：`Engine`（拥有资源与设备）、`DeviceStatus`、`JobId`、`JobStatus`、`EventPage`，方法 `submit` / `job` / `events` / `cancel` / `screenshot` / `subscribe`。内部用一个专用线程或 actor 持有 `AsstHandle`（比裸 `Mutex` 更适合状态机、取消与回调转发）；对外同步 API 即可，daemon 需要异步时再包一层。`maa-tool` 不包含 MCP/HTTP，也不包含 harness 的策略与禁碎石规则。
 
 ## 运行形态
 
-- **单例常驻 daemon**：`maa-core-mcp` 二进制（具体命令名实现时定）；同机只允许一个实例（单实例锁）。
+- **单例常驻 daemon**：`maa-mcp` 二进制（具体命令名实现时定）；同机只允许一个实例（单实例锁）。
 - **传输**：MCP Streamable HTTP，端点 `POST /mcp`；`initialize` 响应带 `Mcp-Session-Id`，后续请求带 `MCP-Protocol-Version`；可选 `GET /mcp` 用于 SSE 服务端消息、`DELETE /mcp` 结束会话。校验 `Origin`，默认只监听 `127.0.0.1`；非本机访问需要 TLS 与鉴权（首版不做）。
 - **可选 stdio 桥**：给只支持 stdio 的 MCP 客户端使用，`stdio → HTTP` 转发；桥不持有任何状态、不加载 MaaCore。
 - **启动**：HTTP 先起，`initialize` 秒回；MaaCore 资源在后台加载（状态 `loading`），`maa_get_capabilities` / `maa_list_devices` 反映加载进度。避免客户端连接超时。
@@ -150,7 +151,7 @@ Loading → Idle → Connecting → Ready ⇄ Running
 
 ## 与现有 maa-harness 的关系
 
-- 本次不修改 harness 代码与行为；`maa-core-mcp`、`maa-tool` 都是新增 crate；现有 CI 的 `cargo test --locked --workspace` 自动覆盖新包。
+- 本次不修改 harness 代码与行为；`maa-mcp`、`maa-tool` 都是新增 crate；现有 CI 的 `cargo test --locked --workspace` 自动覆盖新包。
 - `Policy` 仍是决策接缝（`Offline` / `ChatClient` / 未来远程 agent）；`Sandbox::execute` 只是离线模拟执行，不是 MaaCore 的执行接缝。
 - 未来接入真实执行时需要（延迟做，不阻塞 daemon）：
   - 执行接缝：把 `Session` 里的具体 `Sandbox` 抽象为后端接口；`Sandbox` 与 `MaaCoreBackend` 两个实现；`Session::advance` 拆出 `step(call)`。
@@ -187,5 +188,5 @@ Loading → Idle → Connecting → Ready ⇄ Running
 ## 参考
 
 - [MaaCore 接口调研](../maa-backend.md)
-- [ADR-001 独立 Harness](../decisions/001-independent-harness.md) · [ADR-003 证据核验](../decisions/003-maacore-evidence.md) · [ADR-005 进程与配置边界](../decisions/005-offline-boundaries.md) · [ADR-013 MCP daemon](../decisions/013-maa-core-mcp-daemon.md)
+- [ADR-001 独立 Harness](../decisions/001-independent-harness.md) · [ADR-003 证据核验](../decisions/003-maacore-evidence.md) · [ADR-005 进程与配置边界](../decisions/005-offline-boundaries.md) · [ADR-013 MCP daemon](../decisions/013-maa-mcp-daemon.md)
 - [MaaFramework](https://github.com/MaaXYZ/MaaFramework/) · [MaaMCP](https://github.com/MAA-AI/MaaMCP)

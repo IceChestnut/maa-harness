@@ -1,6 +1,6 @@
 # maa-tool
 
-MaaCore 状态管理与调用封装的底层库，契约见 [P-08 规格](../../docs/specs/maa-core-mcp.md)。
+MaaCore 状态管理与调用封装的底层库，契约见 [P-08 规格](../../docs/specs/maa-mcp.md)。
 
 当前实现的是与后端无关的核心：
 

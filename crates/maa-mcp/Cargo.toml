@@ -1,0 +1,18 @@
+[package]
+name = "maa-mcp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "maa_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "maa-mcp"
+path = "src/main.rs"
+
+[dependencies]
+maa-tool = { path = "../maa-tool" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

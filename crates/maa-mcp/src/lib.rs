@@ -1,0 +1,12 @@
+//! `maa-mcp`: the MCP Streamable HTTP adapter in front of [`maa_tool::Engine`].
+//!
+//! The crate owns no device or job state of its own. It turns MCP tool calls
+//! into [`maa_tool::Engine`] operations and speaks the MCP Streamable HTTP
+//! transport on `POST /mcp`.
+
+pub mod protocol;
+pub mod server;
+
+pub use server::{
+    AccessToken, DEFAULT_BIND, HttpRequest, HttpResponse, Server, ServerConfig, serve,
+};

@@ -1,0 +1,138 @@
+//! `maa-mcp` binary: run the MCP Streamable HTTP daemon on loopback.
+//!
+//! Until the MaaCore native backend exists, the daemon drives `FakeBackend`.
+//! All state and lifecycle rules still go through `maa_tool::Engine`.
+
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use maa_mcp::{AccessToken, DEFAULT_BIND, Server, ServerConfig, serve};
+use maa_tool::{Engine, FakeBackend};
+
+struct Options {
+    listen: String,
+    devices: Vec<String>,
+    tokens: Vec<AccessToken>,
+    origins: Vec<String>,
+    audit_log: Option<PathBuf>,
+    instance_lock: Option<PathBuf>,
+    delay_ms: u64,
+}
+
+fn usage() -> &'static str {
+    "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
+                    \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
+                    \x20             [--delay-ms N]\n\
+     Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend."
+}
+
+fn parse_args() -> Result<Options, String> {
+    let mut options = Options {
+        listen: DEFAULT_BIND.into(),
+        devices: Vec::new(),
+        tokens: Vec::new(),
+        origins: Vec::new(),
+        audit_log: None,
+        instance_lock: None,
+        delay_ms: 0,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| -> Result<String, String> {
+            args.next()
+                .ok_or_else(|| format!("missing value for {name}"))
+        };
+        match arg.as_str() {
+            "--listen" => options.listen = value("--listen")?,
+            "--device" => options.devices.push(value("--device")?),
+            "--token" => options
+                .tokens
+                .push(AccessToken::new(value("--token")?, false)),
+            "--readonly-token" => options
+                .tokens
+                .push(AccessToken::new(value("--readonly-token")?, true)),
+            "--origin" => options.origins.push(value("--origin")?),
+            "--audit-log" => options.audit_log = Some(PathBuf::from(value("--audit-log")?)),
+            "--instance-lock" => {
+                options.instance_lock = Some(PathBuf::from(value("--instance-lock")?))
+            }
+            "--delay-ms" => {
+                options.delay_ms = value("--delay-ms")?
+                    .parse()
+                    .map_err(|_| "--delay-ms must be a number".to_string())?
+            }
+            "--help" | "-h" => return Err(usage().into()),
+            other => return Err(format!("unknown argument {other}\n{}", usage())),
+        }
+    }
+    if options.devices.is_empty() {
+        options.devices.push("emu-1".into());
+    }
+    Ok(options)
+}
+
+struct InstanceLock(PathBuf);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn acquire_instance_lock(path: &Path) -> std::io::Result<InstanceLock> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    Ok(InstanceLock(path.to_path_buf()))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{}", usage());
+        return Ok(());
+    }
+    let options = match parse_args() {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let _lock = match &options.instance_lock {
+        Some(path) => match acquire_instance_lock(path) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                eprintln!(
+                    "maa-mcp: instance lock {} unavailable: {error}",
+                    path.display()
+                );
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+
+    let devices: Vec<&str> = options.devices.iter().map(String::as_str).collect();
+    let backend = FakeBackend::new(&devices).with_delay(Duration::from_millis(options.delay_ms));
+    let engine = Engine::new(Arc::new(backend))?;
+    let config = ServerConfig {
+        tokens: options.tokens,
+        allowed_origins: options.origins,
+        audit_log: options.audit_log,
+        ..ServerConfig::default()
+    };
+    let server = Server::new(engine, config);
+    let listener = TcpListener::bind(&options.listen)?;
+    eprintln!("maa-mcp listening on http://{}/mcp", options.listen);
+    if server.config().tokens.is_empty() {
+        eprintln!("maa-mcp: warning: no bearer token configured; authentication is disabled");
+    }
+    serve(listener, server)?;
+    Ok(())
+}

@@ -26,4 +26,4 @@
 
 ## 后续设计
 
-基于以上接口边界，[ADR-013](decisions/013-maa-core-mcp-daemon.md) 与 [P-08 规格](specs/maa-core-mcp.md) 记录了以常驻 HTTP MCP daemon 共享 MaaCore 的设计（尚未实现）。
+基于以上接口边界，[ADR-013](decisions/013-maa-mcp-daemon.md) 与 [P-08 规格](specs/maa-mcp.md) 记录了以常驻 HTTP MCP daemon 共享 MaaCore 的设计（`maa-tool` 核心与 `maa-mcp` 首版已实现，MaaCore 原生适配器尚未实现）。
