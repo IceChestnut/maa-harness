@@ -1,6 +1,12 @@
 # P-08 · MaaCore MCP daemon（设计稿）
 
-**设计稿，尚未实现** · 2026-12-19
+**进行中** · 2026-12-19 · maa-tool 核心已实现，maa-core-mcp 与原生适配器未开始
+
+## 实现状态
+
+- 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
+- 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
+- 尚未实现：MaaCore 原生 FFI 与资源管理、worker/心跳、`maa-core-mcp` daemon 与 Streamable HTTP 适配。
 
 ## 目标
 

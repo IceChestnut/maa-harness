@@ -1,0 +1,601 @@
+//! Stateful job/device engine shared by the future MCP daemon and other clients.
+
+use crate::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
+use crate::model::{
+    DeviceId, DeviceState, DeviceStatus, ErrorInfo, Event, EventPage, JobId, JobState, JobStatus,
+    TaskProgress, TaskSpec, TaskState, ToolError,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Maximum number of events returned by one [`Engine::events`] call.
+pub const MAX_EVENTS_PER_PAGE: usize = 1000;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Result of [`Engine::submit`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubmitResult {
+    pub job_id: JobId,
+    pub device_id: DeviceId,
+    pub state: JobState,
+    pub created: bool,
+    pub created_at_ms: u64,
+}
+
+/// Result of [`Engine::wait_job`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WaitResult {
+    pub status: JobStatus,
+    pub timed_out: bool,
+}
+
+/// Cloneable handle to a shared stateful engine.
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<EngineInner>,
+}
+
+struct EngineInner {
+    backend: Arc<dyn Backend>,
+    next_job: AtomicU64,
+    state: Mutex<EngineState>,
+}
+
+struct EngineState {
+    devices: BTreeMap<DeviceId, DeviceSlot>,
+    jobs: BTreeMap<JobId, Arc<JobSlot>>,
+    idempotency: BTreeMap<String, IdempotencyRecord>,
+}
+
+struct DeviceSlot {
+    state: DeviceState,
+    active_job: Option<JobId>,
+    last_heartbeat_ms: Option<u64>,
+}
+
+impl DeviceSlot {
+    fn status(&self, device_id: &DeviceId) -> DeviceStatus {
+        DeviceStatus {
+            device_id: device_id.clone(),
+            state: self.state,
+            active_job: self.active_job.clone(),
+            last_heartbeat_ms: self.last_heartbeat_ms,
+        }
+    }
+}
+
+struct IdempotencyRecord {
+    device_id: DeviceId,
+    tasks: Vec<TaskSpec>,
+    job_id: JobId,
+}
+
+struct JobSlot {
+    id: JobId,
+    device_id: DeviceId,
+    tasks: Vec<TaskSpec>,
+    cancel: Arc<AtomicBool>,
+    data: Mutex<JobData>,
+    done: Condvar,
+}
+
+struct JobData {
+    state: JobState,
+    task_states: Vec<TaskState>,
+    created_at_ms: u64,
+    started_at_ms: Option<u64>,
+    ended_at_ms: Option<u64>,
+    updated_at_ms: u64,
+    last_event_at_ms: Option<u64>,
+    events: Vec<Event>,
+    result_summary: Option<Value>,
+    error: Option<ErrorInfo>,
+}
+
+impl JobSlot {
+    fn snapshot_locked(&self, data: &JobData) -> JobStatus {
+        JobStatus {
+            job_id: self.id.clone(),
+            device_id: self.device_id.clone(),
+            state: data.state,
+            tasks: self
+                .tasks
+                .iter()
+                .zip(&data.task_states)
+                .map(|(task, state)| TaskProgress {
+                    task_type: task.task_type.clone(),
+                    state: *state,
+                })
+                .collect(),
+            created_at_ms: data.created_at_ms,
+            started_at_ms: data.started_at_ms,
+            ended_at_ms: data.ended_at_ms,
+            updated_at_ms: data.updated_at_ms,
+            last_event_at_ms: data.last_event_at_ms,
+            events_cursor: data.events.len() as u64,
+            result_summary: data.result_summary.clone(),
+            error: data.error.clone(),
+        }
+    }
+
+    fn snapshot(&self) -> JobStatus {
+        let data = self.data.lock().unwrap();
+        self.snapshot_locked(&data)
+    }
+}
+
+impl Engine {
+    pub fn new(backend: Arc<dyn Backend>) -> Result<Self, ToolError> {
+        let mut devices = BTreeMap::new();
+        for id in backend.devices() {
+            if devices
+                .insert(
+                    id.clone(),
+                    DeviceSlot {
+                        state: DeviceState::Idle,
+                        active_job: None,
+                        last_heartbeat_ms: None,
+                    },
+                )
+                .is_some()
+            {
+                return Err(ToolError::InvalidParams(format!(
+                    "duplicate device id: {id}"
+                )));
+            }
+        }
+        Ok(Self {
+            inner: Arc::new(EngineInner {
+                backend,
+                next_job: AtomicU64::new(0),
+                state: Mutex::new(EngineState {
+                    devices,
+                    jobs: BTreeMap::new(),
+                    idempotency: BTreeMap::new(),
+                }),
+            }),
+        })
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.inner.backend.capabilities()
+    }
+
+    pub fn devices(&self) -> Vec<DeviceStatus> {
+        let state = self.inner.state.lock().unwrap();
+        state
+            .devices
+            .iter()
+            .map(|(id, slot)| slot.status(id))
+            .collect()
+    }
+
+    pub fn device_status(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
+        let state = self.inner.state.lock().unwrap();
+        state
+            .devices
+            .get(device_id)
+            .map(|slot| slot.status(device_id))
+            .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))
+    }
+
+    pub fn connect(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            let slot = state
+                .devices
+                .get_mut(device_id)
+                .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))?;
+            if let Some(job_id) = &slot.active_job {
+                return Err(ToolError::DeviceBusy {
+                    device_id: device_id.clone(),
+                    job_id: job_id.clone(),
+                });
+            }
+            if slot.state == DeviceState::Ready {
+                return Ok(slot.status(device_id));
+            }
+            slot.state = DeviceState::Connecting;
+        }
+        match self.inner.backend.connect(device_id) {
+            Ok(()) => {
+                let mut state = self.inner.state.lock().unwrap();
+                let slot = state
+                    .devices
+                    .get_mut(device_id)
+                    .expect("device disappeared");
+                slot.state = DeviceState::Ready;
+                slot.last_heartbeat_ms = Some(now_ms());
+                Ok(slot.status(device_id))
+            }
+            Err(error) => {
+                let mut state = self.inner.state.lock().unwrap();
+                if let Some(slot) = state.devices.get_mut(device_id) {
+                    slot.state = DeviceState::Disconnected;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn disconnect(&self, device_id: &DeviceId) -> Result<DeviceStatus, ToolError> {
+        {
+            let state = self.inner.state.lock().unwrap();
+            let slot = state
+                .devices
+                .get(device_id)
+                .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))?;
+            if let Some(job_id) = &slot.active_job {
+                return Err(ToolError::DeviceBusy {
+                    device_id: device_id.clone(),
+                    job_id: job_id.clone(),
+                });
+            }
+            if matches!(slot.state, DeviceState::Disconnected | DeviceState::Idle) {
+                return Ok(slot.status(device_id));
+            }
+        }
+        self.inner.backend.disconnect(device_id)?;
+        let mut state = self.inner.state.lock().unwrap();
+        let slot = state
+            .devices
+            .get_mut(device_id)
+            .expect("device disappeared");
+        slot.state = DeviceState::Disconnected;
+        slot.last_heartbeat_ms = None;
+        Ok(slot.status(device_id))
+    }
+
+    pub fn submit(
+        &self,
+        device_id: &DeviceId,
+        tasks: Vec<TaskSpec>,
+        idempotency_key: Option<&str>,
+    ) -> Result<SubmitResult, ToolError> {
+        if tasks.is_empty() {
+            return Err(ToolError::InvalidParams(
+                "a job needs at least one task".into(),
+            ));
+        }
+        for task in &tasks {
+            if task.task_type.trim().is_empty() {
+                return Err(ToolError::InvalidParams(
+                    "task type must not be empty".into(),
+                ));
+            }
+            if !(task.params.is_null() || task.params.is_object()) {
+                return Err(ToolError::InvalidParams(format!(
+                    "params for task {} must be an object",
+                    task.task_type
+                )));
+            }
+        }
+        let key = match idempotency_key {
+            Some(key) if key.trim().is_empty() => {
+                return Err(ToolError::InvalidParams(
+                    "idempotency_key must not be empty".into(),
+                ));
+            }
+            other => other.map(str::to_owned),
+        };
+
+        let mut state = self.inner.state.lock().unwrap();
+        if let Some(key) = &key
+            && let Some(record) = state.idempotency.get(key)
+        {
+            if record.device_id != *device_id || record.tasks != tasks {
+                return Err(ToolError::IdempotencyConflict);
+            }
+            let job = state
+                .jobs
+                .get(&record.job_id)
+                .expect("idempotency record points to a missing job")
+                .clone();
+            let data = job.data.lock().unwrap();
+            return Ok(SubmitResult {
+                job_id: job.id.clone(),
+                device_id: job.device_id.clone(),
+                state: data.state,
+                created: false,
+                created_at_ms: data.created_at_ms,
+            });
+        }
+
+        {
+            let device = state
+                .devices
+                .get_mut(device_id)
+                .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))?;
+            if let Some(job_id) = &device.active_job {
+                return Err(ToolError::DeviceBusy {
+                    device_id: device_id.clone(),
+                    job_id: job_id.clone(),
+                });
+            }
+            if device.state != DeviceState::Ready {
+                return Err(ToolError::NotConnected(device_id.clone()));
+            }
+            device.state = DeviceState::Running;
+            device.active_job = Some(JobId::new(format!(
+                "job-{}",
+                self.inner.next_job.fetch_add(1, Ordering::SeqCst) + 1
+            )));
+        }
+        let job_id = state
+            .devices
+            .get(device_id)
+            .and_then(|device| device.active_job.clone())
+            .expect("active job was just assigned");
+        let now = now_ms();
+        let task_count = tasks.len();
+        let slot = Arc::new(JobSlot {
+            id: job_id.clone(),
+            device_id: device_id.clone(),
+            tasks,
+            cancel: Arc::new(AtomicBool::new(false)),
+            data: Mutex::new(JobData {
+                state: JobState::Queued,
+                task_states: vec![TaskState::Pending; task_count],
+                created_at_ms: now,
+                started_at_ms: None,
+                ended_at_ms: None,
+                updated_at_ms: now,
+                last_event_at_ms: None,
+                events: Vec::new(),
+                result_summary: None,
+                error: None,
+            }),
+            done: Condvar::new(),
+        });
+        state.jobs.insert(job_id.clone(), slot.clone());
+        if let Some(key) = &key {
+            state.idempotency.insert(
+                key.clone(),
+                IdempotencyRecord {
+                    device_id: device_id.clone(),
+                    tasks: slot.tasks.clone(),
+                    job_id: job_id.clone(),
+                },
+            );
+        }
+        drop(state);
+
+        if let Err(error) = self.spawn_worker(&slot) {
+            let info = ErrorInfo::new("worker_spawn_failed", error.to_string());
+            finish_job(&self.inner, &slot, RunOutcome::Unknown(info));
+            return Err(ToolError::Backend(format!(
+                "failed to spawn worker: {error}"
+            )));
+        }
+        Ok(SubmitResult {
+            job_id,
+            device_id: device_id.clone(),
+            state: JobState::Queued,
+            created: true,
+            created_at_ms: now,
+        })
+    }
+
+    fn spawn_worker(&self, slot: &Arc<JobSlot>) -> std::io::Result<()> {
+        let backend = self.inner.backend.clone();
+        let inner = self.inner.clone();
+        let thread_slot = slot.clone();
+        thread::Builder::new()
+            .name(format!("maa-tool-{}", slot.id))
+            .spawn(move || {
+                {
+                    let mut data = thread_slot.data.lock().unwrap();
+                    if data.state == JobState::Queued {
+                        let now = now_ms();
+                        data.state = JobState::Running;
+                        data.started_at_ms = Some(now);
+                        data.updated_at_ms = now;
+                    }
+                }
+                let sink: Arc<dyn JobSink> = Arc::new(EngineSink {
+                    slot: thread_slot.clone(),
+                });
+                let request = RunRequest {
+                    job_id: thread_slot.id.clone(),
+                    device_id: thread_slot.device_id.clone(),
+                    tasks: thread_slot.tasks.clone(),
+                    cancel: thread_slot.cancel.clone(),
+                    sink,
+                };
+                let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| backend.run(request)))
+                    .unwrap_or_else(|_| {
+                        RunOutcome::Unknown(ErrorInfo::new(
+                            "backend_panic",
+                            "backend panicked while running the job",
+                        ))
+                    });
+                finish_job(&inner, &thread_slot, outcome);
+            })
+            .map(|_handle| ())
+    }
+
+    pub fn get_job(&self, job_id: &JobId) -> Result<JobStatus, ToolError> {
+        Ok(self.slot(job_id)?.snapshot())
+    }
+
+    pub fn wait_job(&self, job_id: &JobId, timeout: Duration) -> Result<WaitResult, ToolError> {
+        let slot = self.slot(job_id)?;
+        let started = Instant::now();
+        let mut data = slot.data.lock().unwrap();
+        loop {
+            if data.state.is_terminal() {
+                return Ok(WaitResult {
+                    status: slot.snapshot_locked(&data),
+                    timed_out: false,
+                });
+            }
+            let elapsed = started.elapsed();
+            if elapsed >= timeout {
+                return Ok(WaitResult {
+                    status: slot.snapshot_locked(&data),
+                    timed_out: true,
+                });
+            }
+            let remaining = timeout - elapsed;
+            let (guard, wait) = slot.done.wait_timeout(data, remaining).unwrap();
+            data = guard;
+            if wait.timed_out() && !data.state.is_terminal() {
+                return Ok(WaitResult {
+                    status: slot.snapshot_locked(&data),
+                    timed_out: true,
+                });
+            }
+        }
+    }
+
+    pub fn events(
+        &self,
+        job_id: &JobId,
+        cursor: u64,
+        limit: usize,
+    ) -> Result<EventPage, ToolError> {
+        let slot = self.slot(job_id)?;
+        let data = slot.data.lock().unwrap();
+        let total = data.events.len() as u64;
+        if cursor > total {
+            return Err(ToolError::InvalidCursor { cursor, total });
+        }
+        let start = cursor as usize;
+        let end = start
+            .saturating_add(limit.min(MAX_EVENTS_PER_PAGE))
+            .min(data.events.len());
+        let events = data.events[start..end].to_vec();
+        Ok(EventPage {
+            events,
+            next_cursor: end as u64,
+        })
+    }
+
+    pub fn cancel_job(&self, job_id: &JobId) -> Result<JobStatus, ToolError> {
+        let slot = self.slot(job_id)?;
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            let data = slot.data.lock().unwrap();
+            if data.state.is_terminal() {
+                return Ok(slot.snapshot_locked(&data));
+            }
+            if let Some(device) = state.devices.get_mut(&slot.device_id)
+                && device.active_job.as_ref() == Some(job_id)
+            {
+                device.state = DeviceState::Stopping;
+            }
+        }
+        slot.cancel.store(true, Ordering::SeqCst);
+        self.inner.backend.cancel(job_id)?;
+        Ok(slot.snapshot())
+    }
+
+    pub fn screenshot(&self, device_id: &DeviceId) -> Result<Vec<u8>, ToolError> {
+        {
+            let state = self.inner.state.lock().unwrap();
+            let device = state
+                .devices
+                .get(device_id)
+                .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))?;
+            if let Some(job_id) = &device.active_job {
+                return Err(ToolError::DeviceBusy {
+                    device_id: device_id.clone(),
+                    job_id: job_id.clone(),
+                });
+            }
+            if device.state != DeviceState::Ready {
+                return Err(ToolError::NotConnected(device_id.clone()));
+            }
+        }
+        self.inner.backend.screenshot(device_id)
+    }
+
+    fn slot(&self, job_id: &JobId) -> Result<Arc<JobSlot>, ToolError> {
+        let state = self.inner.state.lock().unwrap();
+        state
+            .jobs
+            .get(job_id)
+            .cloned()
+            .ok_or_else(|| ToolError::JobNotFound(job_id.clone()))
+    }
+}
+
+struct EngineSink {
+    slot: Arc<JobSlot>,
+}
+
+impl JobSink for EngineSink {
+    fn event(&self, event: BackendEvent) {
+        let mut data = self.slot.data.lock().unwrap();
+        let now = now_ms();
+        let seq = data.events.len() as u64 + 1;
+        data.events.push(Event {
+            seq,
+            at_ms: now,
+            kind: event.kind,
+            task_id: event.task_id,
+            payload: event.payload,
+        });
+        data.last_event_at_ms = Some(now);
+        data.updated_at_ms = now;
+    }
+
+    fn task_state(&self, index: usize, state: TaskState) {
+        let mut data = self.slot.data.lock().unwrap();
+        if let Some(current) = data.task_states.get_mut(index) {
+            *current = state;
+            data.updated_at_ms = now_ms();
+        }
+    }
+}
+
+fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
+    let now = now_ms();
+    let mut state = inner.state.lock().unwrap();
+    let mut data = slot.data.lock().unwrap();
+    data.ended_at_ms = Some(now);
+    data.updated_at_ms = now;
+    let (job_state, task_state) = match outcome {
+        RunOutcome::Succeeded { summary } => {
+            data.result_summary = summary;
+            (JobState::Succeeded, TaskState::Succeeded)
+        }
+        RunOutcome::Failed(error) => {
+            data.error = Some(error);
+            (JobState::Failed, TaskState::Failed)
+        }
+        RunOutcome::Cancelled => (JobState::Cancelled, TaskState::Cancelled),
+        RunOutcome::Unknown(error) => {
+            data.error = Some(error);
+            (JobState::Unknown, TaskState::Unknown)
+        }
+    };
+    data.state = job_state;
+    for current in &mut data.task_states {
+        if !current.is_terminal() {
+            *current = task_state;
+        }
+    }
+    if let Some(device) = state.devices.get_mut(&slot.device_id)
+        && device.active_job.as_ref() == Some(&slot.id)
+    {
+        device.active_job = None;
+        if matches!(device.state, DeviceState::Running | DeviceState::Stopping) {
+            device.state = DeviceState::Ready;
+        }
+        device.last_heartbeat_ms = Some(now);
+    }
+    slot.done.notify_all();
+}
