@@ -1,6 +1,7 @@
 //! Replay an explicitly scheduled, read-only sequence of P-06 observations.
 pub mod agenda;
 mod calendar;
+pub mod evaluation;
 mod sanity;
 pub mod wake;
 use crate::{
@@ -32,7 +33,7 @@ struct Scenario {
     changes: Vec<Change>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     #[serde(skip_serializing)]
@@ -51,7 +52,7 @@ pub struct Change {
     pub open: BTreeMap<String, bool>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Wake {
     login: bool,
     change: Option<Change>,
@@ -195,6 +196,18 @@ fn advance(clock: &mut VirtualClock, meter: &mut Option<Sanity>, at: OffsetDateT
     Ok(())
 }
 
+fn forecast(
+    planner: &Planner,
+    calendar: Option<&calendar::Calendar>,
+    day: Option<&Day>,
+) -> Result<reserves::Forecast> {
+    planner.forecast(|kind, stage| {
+        calendar
+            .zip(day)
+            .is_none_or(|(c, d)| c.allows(d, kind, stage))
+    })
+}
+
 pub fn simulate(bytes: &[u8], days_override: Option<u8>) -> Result<Timeline> {
     replay(bytes, days_override, None)
 }
@@ -281,12 +294,7 @@ fn replay(
                 .as_ref()
                 .is_some_and(|change| !change.inventory.is_empty() || !change.drops.is_empty());
         let forecast = if wake.login || (agenda.is_some() && stock_changed) {
-            Some(planner.forecast(|kind, stage| {
-                calendar
-                    .as_ref()
-                    .zip(day.as_ref())
-                    .is_none_or(|(c, d)| c.allows(d, kind, stage))
-            })?)
+            Some(forecast(&planner, calendar.as_ref(), day.as_ref())?)
         } else {
             None
         };

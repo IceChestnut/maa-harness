@@ -52,7 +52,7 @@ pub(crate) enum Kind {
     Regular,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Route {
     stage: String,
@@ -121,7 +121,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Goal {
     pub name: String,
     pub appearances: usize,
@@ -359,6 +359,7 @@ pub fn plan(bytes: &[u8], period: Option<Period>) -> Result<Plan> {
 
 // Roster and training targets remain fixed throughout a timeline. Only
 // the inventory, stage availability and period change between logins.
+#[derive(Clone)]
 pub(crate) struct Planner {
     pub period: Period,
     pub inventory: Bill,
@@ -415,6 +416,10 @@ impl Planner {
 
     pub fn has_route(&self, item: &str) -> bool {
         self.routes.iter().any(|route| route.item == item)
+    }
+
+    pub(crate) fn can_receive_grant(&self, item: &str) -> bool {
+        self.inventory.contains_key(item) && !self.recipes.contains_key(item)
     }
 
     pub fn forecast(&self, scheduled: impl Fn(Kind, &str) -> bool) -> Result<Forecast> {

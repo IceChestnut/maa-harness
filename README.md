@@ -4,7 +4,7 @@
 
 以《明日方舟》为例，用 Rust 实现一个可独立运行的 Agent Harness。可以在终端中观察策略如何选择工具、执行检查、处理失败和恢复进度。
 
-[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [唤醒建议](docs/specs/wake.md) · [多日计划](docs/specs/multiday.md) · [多日回放](docs/specs/virtual-clock.md) · [备料与选关](docs/specs/reserves.md)
+[开发进度与 ADR 索引](docs/README.md) · [产品规格](docs/specs/product.md) · [策略评测](docs/specs/evaluation.md) · [唤醒建议](docs/specs/wake.md) · [多日计划](docs/specs/multiday.md) · [多日回放](docs/specs/virtual-clock.md) · [备料与选关](docs/specs/reserves.md)
 
 **M1 · 离线演练** 已实现两关推图、换作业重试、三星验收、模拟日常切换和可选的模型决策。五个工具仅操作模拟数据，不启动游戏、不运行 MaaCore、不发送通知、不修改真实日常配置。默认无需模型、网络、Hermes 或模拟器。
 
@@ -36,6 +36,23 @@
 | `B` | 阵容与养成 | 暂停并查看内置 Box 匹配报告。上下键选择作业，按 `B` 或 Esc 返回，按空格继续 |
 | `P` | 备料与选关 | 暂停并查看独立储备样本。按 Tab 对比活动期与无活动期，按 `P` 或 Esc 返回 |
 | `T` | 多日时间线 | 暂停并查看 7 天回放。Tab 切换时间线与材料任务，上下键逐条查看，Home / End 跳至首尾，按 `T` 或 Esc 返回 |
+| `E` | 离线评测 | 上下键切换对照场景，Tab 切换样本天数、7 天和 30 天，按 `E` 或 Esc 返回 |
+
+## 比较固定上线与动态唤醒
+
+```sh
+./maa-harness evaluate
+./maa-harness evaluate --days 30 --json
+./maa-harness evaluate examples/evaluation/demo.json --days 7
+```
+
+前两条直接使用内置的[合成场景](examples/evaluation/demo.json)。第三条可指定自己的评测文件。在 Windows 上可将程序名换成 `.\maa-harness.exe`。
+
+两组从相同的首次上线开始。固定组每天按预设时刻上线，动态组每次根据**模拟作战后的理智和基建期限**计算下一次上线。每组独立扣理智和加库存。结果按场景并列展示，差值均为动态减固定。满理智和基建超期分钟数越低越好，上线次数则代表操作成本。
+
+在「小理智池与稀疏上线」场景中，固定组一天上线 2 次，刷到 8 枚芯片。动态组上线 6 次，刷满目标 12 枚，转刷固源岩。这个结果依赖样本中的固定产出与零耗时假设，不能直接推断真实账号收益。
+
+使用 `--json` 查看每次上线的理智、关卡、消耗、掉落和下一次上线时间。评测中的 `grants` 只表示外部奖励。请勿直接使用含历史消耗和掉落的回放文件。详见[评测口径与输入契约](docs/specs/evaluation.md)。
 
 ## 估算下次上线时间
 
@@ -188,6 +205,7 @@ M2-01 提供只读命令，帮助检查一次作业的结算证据。把[完整�
 5. 对照 [Worker](src/worker.rs) 和[临时配置事务](src/switch.rs)，观察两个不同的完成条件。前者需要子进程正常退出、协议完整和回调匹配，后者需要回读验证成功。
 6. [整队分配](src/matching.rs)在多名干员可替代时尝试重新安排位置。[养成试算](src/matching/training.rs)复用同一判据，检查只补齐一名干员的缺口能新增哪些作业。
 7. [日历](src/timeline/calendar.rs)只给已有时间线增加刷新和活动边界。[多日计划](src/timeline/agenda.rs)把同一条时间线中的建议与物品需求变化关联起来。实现背景见 [M1](docs/specs/m1-offline.md) 与 [M2](docs/specs/m2-maacore.md)。
+8. [评测入口](src/timeline/evaluation.rs)冻结初始目标，构造相同场景。[执行循环](src/timeline/evaluation/runner.rs)让两组分别更新库存和理智，动态组在作战结算后才决定何时再次上线。
 
 ## 构建与发布
 

@@ -1,3 +1,4 @@
+mod evaluation;
 mod history;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -35,6 +36,7 @@ struct Screen {
     box_index: Option<usize>,
     farm: Option<Plan>,
     history: Option<history::History>,
+    evaluation: Option<evaluation::Inspector>,
     paused: bool,
 }
 
@@ -50,6 +52,14 @@ impl Screen {
             KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
             other => other,
         };
+        if let Some(view) = &mut self.evaluation {
+            match code {
+                KeyCode::Char('q') => return Ok(false),
+                KeyCode::Char('e') | KeyCode::Esc => self.evaluation = None,
+                _ => view.navigate(code)?,
+            }
+            return Ok(true);
+        }
         if let Some(history) = &mut self.history {
             match code {
                 KeyCode::Char('q') => return Ok(false),
@@ -86,6 +96,10 @@ impl Screen {
             return Ok(true);
         }
         match code {
+            KeyCode::Char('e') => {
+                self.paused = true;
+                self.evaluation = Some(evaluation::Inspector::demo()?);
+            }
             KeyCode::Char('t') => {
                 self.paused = true;
                 self.history = Some(history::History::demo()?);
@@ -135,6 +149,10 @@ impl Screen {
                 Paragraph::new("请放大终端至 74 × 22 以上 · Q 退出").wrap(Wrap::default()),
                 area,
             );
+            return;
+        }
+        if let Some(view) = &self.evaluation {
+            view.draw(f);
             return;
         }
         if let Some(history) = &self.history {
@@ -253,7 +271,7 @@ impl Screen {
             right,
         );
         f.render_widget(
-            Paragraph::new(" 1 换作业   2 理智不足   3 连续失败   B 阵容   P 备料   T 时间线\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
+            Paragraph::new(" 1 换作业  2 理智不足  3 连续失败  B 阵容  P 备料  T 时间线  E 评测\n Space 暂停/继续   N 单步   ↑↓ 查看   R 重演   Q 退出").fg(DIM),
             keys,
         );
     }
@@ -527,6 +545,34 @@ mod tests {
             right.iter().any(|row| row.contains(expected)),
             "{expected} in {right:?}"
         );
+    }
+
+    #[test]
+    fn evaluation_compares_strategies_and_preserves_playback() {
+        let mut s = Screen::default();
+        s.tick().unwrap();
+        let mut term = Terminal::new(TestBackend::new(74, 22)).unwrap();
+        for (key, labels) in [
+            (KeyCode::Char('E'), ["活动切换与芯片轮换", "满理智"]),
+            (KeyCode::Down, ["小理智池与稀疏上线", "-960"]),
+            (KeyCode::Tab, ["7天", "-6720"]),
+            (KeyCode::Tab, ["30天", "-28800"]),
+        ] {
+            s.key(key).unwrap();
+            let frame = term.draw(|f| s.draw(f)).unwrap();
+            let text: String = frame
+                .buffer
+                .content()
+                .iter()
+                .map(|c| c.symbol().trim())
+                .collect();
+            for label in labels {
+                assert!(text.contains(label), "{label} in {text}");
+            }
+        }
+        assert!(s.key(KeyCode::Esc).unwrap());
+        assert!(s.paused);
+        assert_eq!(s.session.events.len(), 1);
     }
 
     #[test]
