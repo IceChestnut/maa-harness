@@ -37,6 +37,8 @@
 
 **已选 A：fork maa-core。** 上游自动同步的 GitHub Actions 模板与设置说明见 [`ci/maa-core-fork/`](../../ci/maa-core-fork/README.md)（`upstream-sync.yml`：每天拉 upstream 最新 `v*` tag → 合并 `stone-guard` → 开 PR → 自动合并；冲突则开 issue）。
 
+2026-12-20 已配置：fork `IceChestnut/MaaAssistantArknights`，`stone-guard` 分支从 `v6.23.4` 起步并设为默认分支，`.github/workflows/upstream-sync.yml` 已提交（workflow_dispatch 跑通），`SYNC_TOKEN` 已设；首次同步把 `v6.23.5` 经 PR #1 合入 `stone-guard`。下一步：把 Copilot 的 `stone` 参数补丁提交到 `stone-guard`。
+
 ## 已落地的输入闸门（maa-mcp）
 
 在拿到 A/B 的保障之前，先挡住客户端入口（`crates/maa-mcp/src/server.rs` 的 `apply_task_guards`）：
