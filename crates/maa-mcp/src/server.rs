@@ -12,12 +12,13 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use maa_tool::{DeviceId, Engine, JobId, TaskSpec, ToolError};
+use maa_tool::{DeviceId, DeviceState, Engine, JobId, TaskSpec, ToolError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::launcher::{GameLauncher, PlayCoverLaunchConfig, PlayCoverLauncher, is_open};
 use crate::protocol;
 
 /// Default listen address: loopback only.
@@ -54,6 +55,8 @@ pub struct ServerConfig {
     pub max_wait_job_ms: u64,
     /// Optional JSONL audit log path.
     pub audit_log: Option<PathBuf>,
+    /// Per-device PlayCover launch configuration (server-side only).
+    pub playcover_launchers: HashMap<String, PlayCoverLaunchConfig>,
 }
 
 impl Default for ServerConfig {
@@ -65,6 +68,7 @@ impl Default for ServerConfig {
             default_wait_job_ms: 10_000,
             max_wait_job_ms: 60_000,
             audit_log: None,
+            playcover_launchers: HashMap::new(),
         }
     }
 }
@@ -135,10 +139,20 @@ struct ServerInner {
     sessions: Mutex<HashMap<String, ()>>,
     next_session: AtomicU64,
     loading_state: Mutex<String>,
+    launcher: Arc<dyn GameLauncher>,
+    device_ops: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Server {
     pub fn new(engine: Engine, config: ServerConfig) -> Self {
+        Self::with_launcher(engine, config, Arc::new(PlayCoverLauncher))
+    }
+
+    pub fn with_launcher(
+        engine: Engine,
+        config: ServerConfig,
+        launcher: Arc<dyn GameLauncher>,
+    ) -> Self {
         Self {
             inner: Arc::new(ServerInner {
                 engine,
@@ -146,8 +160,20 @@ impl Server {
                 sessions: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(0),
                 loading_state: Mutex::new("ready".into()),
+                launcher,
+                device_ops: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    fn device_op_lock(&self, device_id: &str) -> Arc<Mutex<()>> {
+        self.inner
+            .device_ops
+            .lock()
+            .unwrap()
+            .entry(device_id.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
     }
 
     /// Reflect a non-ready resource loading state in `maa_get_capabilities`.
@@ -379,6 +405,11 @@ impl Server {
         let args = args
             .as_object()
             .ok_or_else(|| RpcFailure::invalid("arguments must be an object"))?;
+        let device_lock = args
+            .get("device_id")
+            .and_then(Value::as_str)
+            .map(|device_id| self.device_op_lock(device_id));
+        let _device_guard = device_lock.as_ref().map(|lock| lock.lock().unwrap());
         match name {
             "maa_get_capabilities" => {
                 let caps = self.inner.engine.capabilities();
@@ -400,6 +431,7 @@ impl Server {
                 let device = DeviceId::new(require_str(args, "device_id")?);
                 tool_result(self.inner.engine.connect(&device))
             }
+            "maa_start_game" => self.start_game(args),
             "maa_submit_job" => self.submit_job(args),
             "maa_get_job" => {
                 let job = JobId::new(require_str(args, "job_id")?);
@@ -442,6 +474,62 @@ impl Server {
             }
             other => Err(RpcFailure::invalid(format!("unknown tool: {other}"))),
         }
+    }
+
+    fn start_game(&self, args: &Map<String, Value>) -> Result<Value, RpcFailure> {
+        let device = DeviceId::new(require_str(args, "device_id")?);
+        let status = match self.inner.engine.device_status(&device) {
+            Ok(status) => status,
+            Err(error) => return Ok(failure_result(&error)),
+        };
+        if let Some(job_id) = &status.active_job {
+            return Ok(failure_result(&ToolError::DeviceBusy {
+                device_id: device.clone(),
+                job_id: job_id.clone(),
+            }));
+        }
+        let Some(config) = self
+            .inner
+            .config
+            .playcover_launchers
+            .get(device.as_str())
+            .cloned()
+        else {
+            return Ok(named_failure_result(
+                "START_FAILED",
+                "no PlayCover launcher is configured for this device",
+            ));
+        };
+        if status.state == DeviceState::Ready || is_open(&config.address, config.probe_timeout) {
+            return Ok(success(&json!({
+                "device_id": device.as_str(),
+                "state": "already_running",
+                "address": config.address,
+            })));
+        }
+        let started_at = Instant::now();
+        if let Err(message) = self.inner.launcher.launch(&config) {
+            return Ok(named_failure_result("START_FAILED", &message));
+        }
+        let deadline = started_at + config.launch_timeout;
+        loop {
+            if is_open(&config.address, config.probe_timeout) {
+                return Ok(success(&json!({
+                    "device_id": device.as_str(),
+                    "state": "started",
+                    "address": config.address,
+                    "elapsed_ms": started_at.elapsed().as_millis() as u64,
+                })));
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(config.poll_interval);
+        }
+        Ok(named_failure_result(
+            "START_FAILED",
+            &format!("timed out waiting for PlayTools at {}", config.address),
+        ))
     }
 
     fn submit_job(&self, args: &Map<String, Value>) -> Result<Value, RpcFailure> {
@@ -600,6 +688,13 @@ fn failure_result(error: &ToolError) -> Value {
 }
 
 fn error_result(code: i64, message: &str) -> Value {
+    json!({
+        "content": [{"type": "text", "text": json!({"code": code, "message": message}).to_string()}],
+        "isError": true
+    })
+}
+
+fn named_failure_result(code: &str, message: &str) -> Value {
     json!({
         "content": [{"type": "text", "text": json!({"code": code, "message": message}).to_string()}],
         "isError": true

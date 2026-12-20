@@ -4,9 +4,11 @@
 //! into [`maa_tool::Engine`] operations and speaks the MCP Streamable HTTP
 //! transport on `POST /mcp`.
 
+pub mod launcher;
 pub mod protocol;
 pub mod server;
 
+pub use launcher::{GameLauncher, PlayCoverLaunchConfig, PlayCoverLauncher};
 pub use server::{
     AccessToken, DEFAULT_BIND, HttpRequest, HttpResponse, Server, ServerConfig, serve,
 };

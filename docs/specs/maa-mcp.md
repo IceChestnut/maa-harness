@@ -7,8 +7,9 @@
 - 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
 - 2026-12-20：核心契约加固——`EngineConfig` 增加 job 保留期、job 数上限、每 job 事件上限、任务数/参数大小上限与单 job 超时；`submit` 的 `idempotency_key` 必填；每设备操作串行化；新增 `JobStatus.elapsed_ms` 与 `DeviceState` 的 `Loading`/`Reconnecting`/`Restarting`；`ToolError` 可序列化为 `{code, message, details?}`。新增 7 个集成测试（共 19 个）。
 - 2026-12-20：`crates/maa-mcp` 首版 daemon 落地——依赖 `maa-tool`，提供 MCP Streamable HTTP `POST /mcp`（`initialize` / `tools/list` / `tools/call`）、10 个 `maa_*` 工具、`Mcp-Session-Id` 会话与 `MCP-Protocol-Version` 校验、Bearer token（只读/变更 scope）、`Origin` 校验、JSONL 审计，以及 `--instance-lock` / `--audit-log` 入口；5 个 HTTP/协议集成测试。
+- 2026-12-20：`maa-mcp` 增加 `maa_start_game(device_id)` 与 `launcher.rs`——`PlayCoverLauncher` 用 `open -a`（失败回退 `open -b`），`PlayCoverLaunchConfig` 存 bundle_id/address/超时，服务端 `playcover_launchers` profile 配置；先探 PlayTools TCP 返回 `already_running`，启动后轮询到可连返回 `started`，有活跃 job 时 `DEVICE_BUSY`；需变更 scope，走 per-device command lock；工具共 11 个，maa-mcp 测试共 8 个。
 - 2026-12-20：`maa-tool` 的 MaaCore 原生薄封装落地（[ADR-014](../decisions/014-maa-core-ffi.md)）——`MaaCoreBackend` 用 libloading 运行时加载、手写 v6.23.4 C API 子集、`AsstCreateEx` 回调桥、按设备 `AsstHandle`、connect/run/cancel/screenshot，以及 `MaaCoreDeviceConfig::playcover` 预设；6 个 mock 动态库契约测试。尚未接真实 MaaCore / 设备。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（143 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（146 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - 尚未实现：资源安装/更新/校验、worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）、真实设备验收；原生薄封装仅经 mock 动态库验证。
 

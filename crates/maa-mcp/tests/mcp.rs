@@ -1,9 +1,14 @@
-use maa_mcp::{AccessToken, HttpRequest, HttpResponse, Server, ServerConfig};
+use maa_mcp::{
+    AccessToken, GameLauncher, HttpRequest, HttpResponse, PlayCoverLaunchConfig, Server,
+    ServerConfig,
+};
 use maa_tool::{Engine, FakeBackend};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn make_server(config: ServerConfig) -> Server {
     let engine = Engine::new(Arc::new(FakeBackend::new(&["emu-1"]))).unwrap();
@@ -186,9 +191,10 @@ fn http_streamable_roundtrip_runs_the_full_job_flow() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), 11);
     assert!(names.contains(&"maa_submit_job"));
     assert!(names.contains(&"maa_get_job_events"));
+    assert!(names.contains(&"maa_start_game"));
 
     let caps = send_http(
         addr,
@@ -329,6 +335,14 @@ fn auth_tokens_scopes_and_origin_are_enforced() {
         json!({"device_id":"emu-1","tasks":[{"type":"Fight"}],"idempotency_key":"ro"}),
     );
     assert_eq!(denied["error"]["code"], -32001);
+    let denied_start = call_with_token(
+        &server,
+        &ro_session,
+        "ro-token",
+        "maa_start_game",
+        json!({"device_id":"emu-1"}),
+    );
+    assert_eq!(denied_start["error"]["code"], -32001);
 
     // The same mutating call is allowed with the read-write token's session.
     let allowed = call_with_token(
@@ -503,4 +517,126 @@ fn submit_validation_errors_are_tool_errors() {
         json!({"device_id":"emu-1","tasks":[{"type":"Fight","bogus":1}],"idempotency_key":"x"}),
     );
     assert_eq!(unknown_field["error"]["code"], -32602);
+}
+
+struct RecordingLauncher {
+    address: SocketAddr,
+    calls: AtomicUsize,
+    listener: Mutex<Option<TcpListener>>,
+}
+
+impl GameLauncher for RecordingLauncher {
+    fn launch(&self, _config: &PlayCoverLaunchConfig) -> Result<(), String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let listener = TcpListener::bind(self.address).map_err(|error| error.to_string())?;
+        *self.listener.lock().unwrap() = Some(listener);
+        Ok(())
+    }
+}
+
+fn playcover_launcher_config(address: &str) -> PlayCoverLaunchConfig {
+    let mut config = PlayCoverLaunchConfig::new("com.hypergryph.arknights", address);
+    config.launch_timeout = Duration::from_secs(2);
+    config.poll_interval = Duration::from_millis(10);
+    config.probe_timeout = Duration::from_millis(100);
+    config
+}
+
+#[test]
+fn start_game_reports_already_running_when_playtools_port_is_open() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let mut config = ServerConfig::default();
+    config
+        .playcover_launchers
+        .insert("emu-1".into(), playcover_launcher_config(&address));
+    let server = make_server(config);
+    let session = initialize(&server);
+
+    let response = call(
+        &server,
+        &session,
+        "maa_start_game",
+        json!({"device_id": "emu-1"}),
+    );
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(text_content(&response)["state"], "already_running");
+    drop(listener);
+}
+
+#[test]
+fn start_game_launches_playcover_and_waits_for_playtools() {
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = probe.local_addr().unwrap();
+    drop(probe);
+    let launcher = Arc::new(RecordingLauncher {
+        address,
+        calls: AtomicUsize::new(0),
+        listener: Mutex::new(None),
+    });
+    let mut config = ServerConfig::default();
+    config.playcover_launchers.insert(
+        "emu-1".into(),
+        playcover_launcher_config(&address.to_string()),
+    );
+    let engine = Engine::new(Arc::new(FakeBackend::new(&["emu-1"]))).unwrap();
+    let server = Server::with_launcher(engine, config, launcher.clone());
+    let session = initialize(&server);
+
+    let response = call(
+        &server,
+        &session,
+        "maa_start_game",
+        json!({"device_id": "emu-1"}),
+    );
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(text_content(&response)["state"], "started");
+    assert_eq!(launcher.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn start_game_is_a_tool_error_without_launcher_config_or_during_a_job() {
+    let server = make_server(ServerConfig::default());
+    let session = initialize(&server);
+    let response = call(
+        &server,
+        &session,
+        "maa_start_game",
+        json!({"device_id": "emu-1"}),
+    );
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(text_content(&response)["code"], "START_FAILED");
+
+    let busy_engine = Engine::new(Arc::new(
+        FakeBackend::new(&["emu-1"]).with_delay(Duration::from_millis(500)),
+    ))
+    .unwrap();
+    let mut config = ServerConfig::default();
+    config
+        .playcover_launchers
+        .insert("emu-1".into(), playcover_launcher_config("127.0.0.1:1"));
+    let busy_server = Server::new(busy_engine, config);
+    let busy_session = initialize(&busy_server);
+    let connected = call(
+        &busy_server,
+        &busy_session,
+        "maa_connect",
+        json!({"device_id": "emu-1"}),
+    );
+    assert_eq!(connected["result"]["isError"], false);
+    let submitted = call(
+        &busy_server,
+        &busy_session,
+        "maa_submit_job",
+        json!({"device_id":"emu-1","tasks":[{"type":"Fight"}],"idempotency_key":"busy-start"}),
+    );
+    assert_eq!(submitted["result"]["isError"], false);
+    let busy = call(
+        &busy_server,
+        &busy_session,
+        "maa_start_game",
+        json!({"device_id":"emu-1"}),
+    );
+    assert_eq!(busy["result"]["isError"], true);
+    assert_eq!(text_content(&busy)["code"], "DEVICE_BUSY");
 }
