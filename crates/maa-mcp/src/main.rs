@@ -13,7 +13,9 @@ use maa_mcp::{
     AccessToken, DEFAULT_BIND, HttpClient, InstallPaths, PlayCoverLaunchConfig, Server,
     ServerConfig, UreqClient, install_manifest, serve, verify_installed,
 };
-use maa_tool::{Engine, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig};
+use maa_tool::{
+    Engine, EngineConfig, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig,
+};
 
 struct Options {
     listen: String,
@@ -310,7 +312,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(core) = pending_core {
         let loading_server = server.clone();
         std::thread::spawn(move || match MaaCoreBackend::load(core) {
-            Ok(backend) => match Engine::new(Arc::new(backend)) {
+            Ok(backend) => match Engine::with_config(
+                Arc::new(backend),
+                EngineConfig {
+                    heartbeat_interval: Some(Duration::from_secs(10)),
+                    heartbeat_failure_threshold: 3,
+                    ..EngineConfig::default()
+                },
+            ) {
                 Ok(engine) => {
                     loading_server.set_engine(engine);
                     loading_server.set_loading_state("ready");
