@@ -716,3 +716,124 @@ fn job_queries_survive_a_new_mcp_session() {
     ));
     assert_eq!(events["next_cursor"], 2);
 }
+
+#[test]
+fn m2_03_gate_blocks_copilot_by_default_and_forces_fight_stone_zero() {
+    let server = make_server(ServerConfig::default());
+    let session = initialize(&server);
+    assert_eq!(
+        call(
+            &server,
+            &session,
+            "maa_connect",
+            json!({"device_id": "emu-1"})
+        )["result"]["isError"],
+        false
+    );
+
+    for (task_type, key) in [
+        ("Copilot", "copilot-blocked"),
+        ("SSSCopilot", "ssscopilot-blocked"),
+    ] {
+        let blocked = call(
+            &server,
+            &session,
+            "maa_submit_job",
+            json!({
+                "device_id": "emu-1",
+                "tasks": [{"type": task_type, "params": {"filename": "x.json"}}],
+                "idempotency_key": key
+            }),
+        );
+        assert_eq!(blocked["result"]["isError"], true, "{task_type}");
+        let body = text_content(&blocked);
+        assert_eq!(body["code"], "INVALID_PARAMS");
+        assert!(body["message"].as_str().unwrap().contains("M2-03"));
+    }
+
+    // Fight with no stone parameter: the submitted task gets stone = 0.
+    let submitted = call(
+        &server,
+        &session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Fight", "params": {}}],
+            "idempotency_key": "fight-zero"
+        }),
+    );
+    assert_eq!(submitted["result"]["isError"], false);
+    let job_id = text_content(&submitted)["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = call(
+        &server,
+        &session,
+        "maa_wait_job",
+        json!({"job_id": job_id, "timeout_ms": 5000}),
+    );
+    let events = text_content(&call(
+        &server,
+        &session,
+        "maa_get_job_events",
+        json!({"job_id": job_id, "cursor": 0, "limit": 100}),
+    ));
+    assert_eq!(events["events"][0]["kind"], "TaskChainStart");
+    assert_eq!(events["events"][0]["payload"]["params"]["stone"], 0);
+
+    // Non-zero stone is rejected, not silently rewritten.
+    let rejected = call(
+        &server,
+        &session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Fight", "params": {"stone": 3}}],
+            "idempotency_key": "fight-stone"
+        }),
+    );
+    assert_eq!(rejected["result"]["isError"], true);
+    assert_eq!(text_content(&rejected)["code"], "INVALID_PARAMS");
+
+    // Explicit stone: 0 is accepted and kept at 0.
+    let zero = call(
+        &server,
+        &session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Fight", "params": {"stone": 0}}],
+            "idempotency_key": "fight-stone-zero"
+        }),
+    );
+    assert_eq!(zero["result"]["isError"], false);
+
+    // Server-side opt-in unblocks the Copilot family (for later M2-03 work).
+    let config = ServerConfig {
+        allow_copilot: true,
+        ..ServerConfig::default()
+    };
+    let allowed_server = make_server(config);
+    let allowed_session = initialize(&allowed_server);
+    assert_eq!(
+        call(
+            &allowed_server,
+            &allowed_session,
+            "maa_connect",
+            json!({"device_id": "emu-1"})
+        )["result"]["isError"],
+        false
+    );
+    let allowed = call(
+        &allowed_server,
+        &allowed_session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Copilot", "params": {"filename": "x.json"}}],
+            "idempotency_key": "copilot-opt-in"
+        }),
+    );
+    assert_eq!(allowed["result"]["isError"], false);
+}

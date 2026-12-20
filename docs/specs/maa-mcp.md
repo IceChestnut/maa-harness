@@ -16,7 +16,8 @@
 - 2026-12-20：生命周期补齐——`EngineConfig.heartbeat_interval`/`heartbeat_failure_threshold` 启动心跳监控（`Backend::is_connected`，MaaCoreBackend 映射 `AsstConnected`），连续失败 → `DeviceState::Reconnecting`，活跃 job → `unknown`（connection_lost）；worker panic → `DeviceState::Restarting`；`maa-mcp` 启动时 `loading_state=loading` 并在后台加载 MaaCore，完成后 `set_engine` → `ready`（`maa_get_capabilities`/`maa_list_devices` 反映 loading）；+3 tests。
 - 2026-12-20：P8-12 Hermes MCP 冒烟通过（隔离 HERMES_HOME）——`hermes mcp add maa-core --url http://127.0.0.1:18766/mcp` → Connected 44ms、11 tools discovered；`hermes -z` 实际调用 `maa_get_capabilities`（core_version v6.23.4、resource_version 2026-12-09 11:41:06.000、loading ready）、`maa_list_devices`（playcover idle）、`maa_get_device_status`；原 `~/.hermes` 配置未改。
 - 2026-12-20：P8-4 / P8-8 补齐——`AsstLoadResource` 每进程每 (library,resource) 只调用一次（OnceLock 缓存）+ 多 job 复用同一 AsstCreateEx handle；新 MCP 会话可查旧 job 与事件。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（162 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：M2-03 输入闸门——`ServerConfig.allow_copilot` 默认 `false`，`Copilot`/`SSSCopilot` 等含 `copilot` 的任务直接 `INVALID_PARAMS` 拒绝；`Fight` 的 `stone` 强制为整数 0（非 0 拒绝）。审计见 [m2-03-stone-audit.md](m2-03-stone-audit.md)。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（163 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - 尚未实现：worker 自动重启（当前只标 `Restarting`，未自动重建 worker）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
 

@@ -57,6 +57,9 @@ pub struct ServerConfig {
     pub audit_log: Option<PathBuf>,
     /// Per-device PlayCover launch configuration (server-side only).
     pub playcover_launchers: HashMap<String, PlayCoverLaunchConfig>,
+    /// M2-03 gate: Copilot-family tasks stay disabled until the stone-safety
+    /// proof is accepted. Not exposed on the CLI while M2-03 is blocked.
+    pub allow_copilot: bool,
 }
 
 impl Default for ServerConfig {
@@ -69,6 +72,7 @@ impl Default for ServerConfig {
             max_wait_job_ms: 60_000,
             audit_log: None,
             playcover_launchers: HashMap::new(),
+            allow_copilot: false,
         }
     }
 }
@@ -589,7 +593,51 @@ impl Server {
             tasks.push(TaskSpec::new(task_type, params));
         }
         let idempotency_key = require_str(args, "idempotency_key")?;
+        let tasks = match self.apply_task_guards(tasks) {
+            Ok(tasks) => tasks,
+            Err(error) => return Ok(failure_result(&error)),
+        };
         tool_result(self.engine().submit(&device, tasks, idempotency_key))
+    }
+
+    /// M2-03 input gates applied before a job reaches the engine:
+    ///
+    /// - Copilot-family tasks (`Copilot`, `SSSCopilot`, ...) are rejected
+    ///   unless the server opted in with `allow_copilot`; the stone-safety
+    ///   proof for Copilot is still open.
+    /// - `Fight` gets `stone` forced to the integer 0; any other value is
+    ///   rejected instead of being silently rewritten.
+    fn apply_task_guards(&self, mut tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, ToolError> {
+        for task in &mut tasks {
+            if task.task_type.to_ascii_lowercase().contains("copilot")
+                && !self.inner.config.allow_copilot
+            {
+                return Err(ToolError::InvalidParams(format!(
+                    "{} is disabled until M2-03 stone safety is proven (allow_copilot=false)",
+                    task.task_type
+                )));
+            }
+            if task.task_type != "Fight" {
+                continue;
+            }
+            match &mut task.params {
+                Value::Null => {
+                    task.params = json!({ "stone": 0 });
+                }
+                Value::Object(map) => {
+                    if let Some(stone) = map.get("stone")
+                        && !is_zero_number(stone)
+                    {
+                        return Err(ToolError::InvalidParams(
+                            "Fight stone must be 0; stone consumption is disabled".into(),
+                        ));
+                    }
+                    map.insert("stone".into(), json!(0));
+                }
+                _ => {}
+            }
+        }
+        Ok(tasks)
     }
 
     fn new_session(&self) -> String {
@@ -689,6 +737,10 @@ fn optional_u64(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, Rpc
             .map(Some)
             .ok_or_else(|| RpcFailure::invalid(format!("{key} must be a non-negative integer"))),
     }
+}
+
+fn is_zero_number(value: &Value) -> bool {
+    value.as_i64() == Some(0) || value.as_u64() == Some(0) || value.as_f64() == Some(0.0)
 }
 
 fn bearer_token(request: &HttpRequest) -> Option<&str> {
