@@ -75,6 +75,27 @@ maa-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户�
 - **配置**（服务端持有，客户端不可传）：监听地址/端口、token、MaaCore 资源目录/版本、设备 profile（ADB 路径、地址、连接配置、client type 等）、超时与保留期。客户端只引用 `device_id`，不能传任意路径或命令。
 - **日志**：写 stderr/文件；不能污染 stdout（stdio 桥同理）。**优雅退出**；部署可用用户级服务（systemd user / launchd / Windows 服务或登录启动），具体实现阶段确定。
 
+## MaaCore 安装、更新与校验
+
+参考 maa-cli v0.7.8 的 `maa install` / `maa update` 做法，由 `maa-mcp` 自己管理：
+
+- **来源**：从服务端配置的官方版本清单选择版本（默认 Stable 通道，可切 Beta/Alpha，可锁定 `--version`），按 OS/arch 对应官方资产（如 macOS `MAA-v<version>-macos-runtime-universal.zip`、Windows `MAA-v<version>-win-x64.zip`）。清单与镜像地址只在服务端配置，客户端不能传 URL/路径。
+- **下载**：流式写入缓存 `.part`，先官方 URL、失败按清单镜像回退，校验 Content-Length；超时/中断/HTTP 错误不改动已安装版本。
+- **校验**：比对清单的 `size` 与 SHA-256（清单有摘要时）；解压拒绝绝对路径、`..` 和多余顶层条目；解压后要求 `libMaaCore.*` 与 `resource/` 存在。`maa-mcp verify --deep` 再通过 `AsstGetVersion()` 检查动态库版本等于清单版本。
+- **原子安装与回滚**：解压到 `versions/<version>/{lib,resource}`，写 `install.json`（version、channel、sha256、installed_at、source），原子切换 `current` 指针；保留上一版本以便回滚，失败时旧版本不动。
+- **命令草案**：`maa-mcp install [--version X] [--channel stable] [--no-resource]`、`maa-mcp update [--check]`、`maa-mcp verify [--deep]`、`maa-mcp status`。更新只允许在没有活跃 job 时进行；`AsstLoadResource` 每进程/版本只做一次，换版本要重启 daemon。
+- **资源源**：先用 MaaCore 官方发布包内的资源；可选实现 git 资源源（固定 commit，校验 HEAD）和本地自定义资源目录。
+- **测试**：本地 fixture 清单 + 临时目录 + 本地 HTTP 服务，覆盖大小/哈希不符、路径穿越、中断和回滚，CI 不下载外网。
+
+## 设备 profile 与 PlayCover（macOS）
+
+设备 profile 由服务端配置，客户端只传 `device_id`。PlayCover 是一等预设（对齐 maa-cli v0.7.8 的 `PlayCover` / `PlayTools` 预设）：
+
+- `connection.preset = "PlayCover"`：不需要 `adb_path`（留空），`address` 为 PlayTools 地址（默认 `127.0.0.1:1717`），`config` 用 macOS 默认的 `CompatMac`。
+- 选中该预设时自动派生出 `instance_options.touch_mode = MacPlayTools` 和 `resource.platform_diff_resource = iOS`（加载 iOS 平台差异资源），无需用户手填。
+- 可选自动启动：用 `client_type` 的 bundle id 打开 `~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app`，失败则 `open -b <bundle_id>`，并轮询 `address` 直到 TCP 可连接。
+- PlayCover 不经过 ADB；`maa_list_devices` 列出的是 profile 的 `device_id`。
+
 ## 设备状态机与独占
 
 ```text
@@ -177,9 +198,9 @@ Loading → Idle → Connecting → Ready ⇄ Running
 
 ## 未决事项
 
-- MaaCore 版本与资源钉法（仓库调研为 v6.23.4）；资源安装/更新/校验细节（类似 maa-cli 的 install/update）。
-- 设备/模拟器来源与真实设备验收（M2-03 禁碎石仍是真实推图闸门）。
-- `maa-tool` 的 FFI 方案：复用 maa-cli 的 Rust 绑定还是自写薄封装；许可证兼容。
+- MaaCore 版本与资源钉法（仓库调研为 v6.23.4）：由 `maa-mcp` 内建安装/更新/校验（见「MaaCore 安装、更新与校验」）；默认通道与版本待定。
+- 设备/模拟器来源与真实设备验收：本机使用 maa-cli 的 PlayCover 预设（见「设备 profile 与 PlayCover」）；真实设备验收仍受 M2-03 阻塞。
+- `maa-tool` 的 FFI 方案：复用 maa-cli 的 Rust 绑定（`maa-core`/`maa-sys`，AGPL-3.0-only）还是自写薄封装（`libloading` + `extern "C"` 声明）；许可证兼容待定。
 - token 分发、默认端口、job/事件保留期、`wait_job` 默认/上限、最长 job 时长等默认值。
 - harness 接入真实执行的方式（MCP 客户端 vs 内嵌 `maa-tool`）与时间。
 - 是否/何时需要 MaaFramework 的通用原语（点击/滑动/通用识别）以及独立权限模型。
