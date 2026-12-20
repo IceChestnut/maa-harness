@@ -51,6 +51,6 @@
 
 ## 待做
 
-- 选 A 或 B 实现底层显式禁用（A 需要先向上游提 issue/PR 或建 fork）。
+- 底层显式禁用已按 A 落地（fork 的 `stone-guard`），待编译与真实设备受控验证。
 - 真实设备受控验证：把理智花到不足（不碎石），用 `use_sanity_potion=true` 跑 Copilot 到「理智不足」弹窗；检查原始回调没有 `StoneConfirm` 的 `SubTaskStart`（或只有 `ExceededLimit`），截图确认弹窗未被确认，源石数量前后不变；采集四类样本复核 V1–V4。
 - 全部通过后更新 [m2-maacore.md](m2-maacore.md) 的 M2-03 证据，再解禁 `allow_copilot`。
