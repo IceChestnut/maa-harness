@@ -85,13 +85,14 @@ maa-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户�
 - **原子安装与回滚**：解压到 `versions/<version>/{lib,resource}`，写 `install.json`（version、channel、sha256、installed_at、source），原子切换 `current` 指针；保留上一版本以便回滚，失败时旧版本不动。
 - **命令草案**：`maa-mcp install [--version X] [--channel stable] [--no-resource]`、`maa-mcp update [--check]`、`maa-mcp verify [--deep]`、`maa-mcp status`。更新只允许在没有活跃 job 时进行；`AsstLoadResource` 每进程/版本只做一次，换版本要重启 daemon。
 - **资源源**：先用 MaaCore 官方发布包内的资源；可选实现 git 资源源（固定 commit，校验 HEAD）和本地自定义资源目录。
+- **兼容性闸门**：资源仓 schema 变更可能与已装 MaaCore 不兼容；更新前核对 `resource` 与 `core` 版本及 `infrast.json` schema，`auto_update` 默认关闭，更新后先 dry-run，失败回滚。
 - **测试**：本地 fixture 清单 + 临时目录 + 本地 HTTP 服务，覆盖大小/哈希不符、路径穿越、中断和回滚，CI 不下载外网。
 
 ## 设备 profile 与 PlayCover（macOS）
 
 设备 profile 由服务端配置，客户端只传 `device_id`。PlayCover 是一等预设（对齐 maa-cli v0.7.8 的 `PlayCover` / `PlayTools` 预设）：
 
-- `connection.preset = "PlayCover"`：不需要 `adb_path`（留空），`address` 为 PlayTools 地址（默认 `127.0.0.1:1717`），`config` 用 macOS 默认的 `CompatMac`。
+- `connection.preset = "PlayCover"`：不需要 `adb_path`（留空），`address` 为 PlayTools 地址（默认 `127.0.0.1:1717`，以 PlayCover 标题栏显示为准且必须可配置），`config` 用 macOS 默认的 `CompatMac`。
 - 选中该预设时自动派生出 `instance_options.touch_mode = MacPlayTools` 和 `resource.platform_diff_resource = iOS`（加载 iOS 平台差异资源），无需用户手填。
 - 可选自动启动：用 `client_type` 的 bundle id 打开 `~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app`，失败则 `open -b <bundle_id>`，并轮询 `address` 直到 TCP 可连接。
 - PlayCover 不经过 ADB；`maa_list_devices` 列出的是 profile 的 `device_id`。
