@@ -59,3 +59,7 @@ git push
 ## 已落地补丁
 
 `stone-guard.patch` 是当前 `stone-guard` 分支上的 Copilot 禁碎石补丁（commit `6ee63e2`）：`CopilotTask::set_params` 增加 `stone` 参数（默认 0）并对所有 ProcessTask 子任务设置 `StoneConfirm`/`UseStone` 的 times limit。
+
+## CI 现实：用 Release Pipeline，不是 Unit Tests
+
+上游 `Unit Tests` workflow 最后一次运行是 2026-04-10，已经废弃（且 v6.23.5 没有 `unit_test/` 目录，workflow_dispatch 的 selector 会 FileNotFoundError）。上游活跃 CI 是 `Release Pipeline`（`.github/workflows/ci.yml`，有 `workflow_dispatch`）：在 stone-guard 上手动 dispatch，16 分钟给出结果，Android/Ubuntu/Windows 构建成功，macOS runner 可能排队超时被 cancel。`ci.yml` 的 pull_request 触发只匹配 base `dev-v2`，对 `stone-guard` 的 PR 不会自动跑——手动 workflow_dispatch 或用后续补的 fork 专属 CI。

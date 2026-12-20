@@ -39,7 +39,9 @@
 
 2026-12-20 已配置：fork `IceChestnut/MaaAssistantArknights`，`stone-guard` 分支从 `v6.23.4` 起步并设为默认分支，`.github/workflows/upstream-sync.yml` 已提交（workflow_dispatch 跑通），`SYNC_TOKEN` 已设；首次同步把 `v6.23.5` 经 PR #1 合入 `stone-guard`。下一步：把 Copilot 的 `stone` 参数补丁提交到 `stone-guard`。
 
-2026-12-20 已提交 `stone-guard` 的 Copilot 补丁 commit `6ee63e2`：`CopilotTask::set_params` 新增 `stone`（默认 0，负数拒绝），并对所有 ProcessTask 子任务 `set_times_limit("StoneConfirm", stone)` / `set_times_limit("UseStone", stone)`（前缀任务靠 `calc_time_limit` 后缀匹配生效）；`docs/zh-cn/protocol/integration.md` 补字段。补丁文件见 `ci/maa-core-fork/stone-guard.patch`。尚未编译/实机验证。
+2026-12-20 已提交 `stone-guard` 的 Copilot 补丁 commit `6ee63e2`：`CopilotTask::set_params` 新增 `stone`（默认 0，负数拒绝），并对所有 ProcessTask 子任务 `set_times_limit("StoneConfirm", stone)` / `set_times_limit("UseStone", stone)`（前缀任务靠 `calc_time_limit` 后缀匹配生效）；`docs/zh-cn/protocol/integration.md` 补字段。补丁文件见 `ci/maa-core-fork/stone-guard.patch`。尚未实机验证。
+
+2026-12-20 编译验证：上游 `Unit Tests` workflow 自 2026-04-10 后没再运行（且 v6.23.5 无 `unit_test/`，照它跑 selector 会 FileNotFound）；活跃 CI 是 `Release Pipeline` (`ci.yml`，累计 4279 次)。已 workflow_dispatch 到 `stone-guard`（run `50644627289`）：meta 成功，Android aarch64/x86_64、Ubuntu aarch64/x86_64、Windows arm64/x64 六个构建 **success** → 补丁可编译；两个 macOS Core 构建 15:35:34 起 15 分钟无 runner 被 cancelled（无日志，非编译错误，已 rerun failed）。
 
 ## 已落地的输入闸门（maa-mcp）
 
