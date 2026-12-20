@@ -9,11 +9,13 @@
 pub mod backend;
 pub mod engine;
 pub mod fake;
+pub mod maacore;
 pub mod model;
 
 pub use backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
 pub use engine::{Engine, EngineConfig, MAX_EVENTS_PER_PAGE, SubmitResult, WaitResult};
 pub use fake::{FakeBackend, FakeMode};
+pub use maacore::{MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig};
 pub use model::{
     DeviceId, DeviceState, DeviceStatus, ErrorInfo, Event, EventPage, JobId, JobState, JobStatus,
     TaskProgress, TaskSpec, TaskState, ToolError,

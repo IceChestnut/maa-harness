@@ -33,9 +33,9 @@
 | P-07d | 已验收 | [D1–D6](specs/multiday.md) 将材料缺口与每日上线建议关联。[跨日进度、补齐与重新缺货](../tests/agenda.rs)及 [TUI 任务页](../src/tui/history.rs)通过离线验证 |
 | P-07e | 已验收 | [E1–E7](specs/wake.md) 覆盖理智、基建、固定时刻兜底、跨午夜与信息时效。[4,320 种窗口投影对照](../src/timeline/wake.rs)与[回放一致性验证](../tests/wake_cli.rs)通过 |
 | P-07f | 进行中 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成 |
-| P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（依赖 `maa-tool`，fake backend）；MaaCore 原生适配器未开始 |
+| P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（依赖 `maa-tool`，fake backend）；MaaCore 原生薄封装（mock 动态库契约测试）已落地，未接真实库 |
 
-**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 继续实现 MaaCore 原生适配器并接通 `maa-mcp` 的资源加载。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 继续接通真实 MaaCore 库并完成 `maa-mcp` 的资源加载。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
@@ -54,6 +54,7 @@
 | [ADR-011](decisions/011-wake-policy.md) | 分离唤醒建议与实际调度 | 回放只用当时已知的信号，不改变实际执行时间 |
 | [ADR-012](decisions/012-offline-comparison.md) | 用独立模拟状态比较上线策略 | 两组共用外部条件，由各自的实际模拟行动改变库存 |
 | [ADR-013](decisions/013-maa-mcp-daemon.md) | 用常驻 HTTP MCP daemon 共享 MaaCore | 状态与设备归 daemon；异步 job；底层库 maa-tool；harness 暂不改 |
+| [ADR-014](decisions/014-maa-core-ffi.md) | 自写 MaaCore C API 薄封装 | libloading 运行时加载；不引入 maa-cli 的 AGPL Rust 绑定 |
 
 ## 怎样更新
 

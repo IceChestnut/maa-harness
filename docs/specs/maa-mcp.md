@@ -1,15 +1,16 @@
 # P-08 · MaaCore MCP daemon（设计稿）
 
-**进行中** · 2026-12-20 · maa-tool 核心与 maa-mcp 首版 daemon 已实现，MaaCore 原生适配器未开始
+**进行中** · 2026-12-20 · maa-tool 核心、maa-mcp 首版 daemon 与 MaaCore 原生薄封装（mock 动态库契约测试）已落地，尚未接真实库
 
 ## 实现状态
 
 - 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
 - 2026-12-20：核心契约加固——`EngineConfig` 增加 job 保留期、job 数上限、每 job 事件上限、任务数/参数大小上限与单 job 超时；`submit` 的 `idempotency_key` 必填；每设备操作串行化；新增 `JobStatus.elapsed_ms` 与 `DeviceState` 的 `Loading`/`Reconnecting`/`Restarting`；`ToolError` 可序列化为 `{code, message, details?}`。新增 7 个集成测试（共 19 个）。
 - 2026-12-20：`crates/maa-mcp` 首版 daemon 落地——依赖 `maa-tool`，提供 MCP Streamable HTTP `POST /mcp`（`initialize` / `tools/list` / `tools/call`）、10 个 `maa_*` 工具、`Mcp-Session-Id` 会话与 `MCP-Protocol-Version` 校验、Bearer token（只读/变更 scope）、`Origin` 校验、JSONL 审计，以及 `--instance-lock` / `--audit-log` 入口；5 个 HTTP/协议集成测试。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（137 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：`maa-tool` 的 MaaCore 原生薄封装落地（[ADR-014](../decisions/014-maa-core-ffi.md)）——`MaaCoreBackend` 用 libloading 运行时加载、手写 v6.23.4 C API 子集、`AsstCreateEx` 回调桥、按设备 `AsstHandle`、connect/run/cancel/screenshot，以及 `MaaCoreDeviceConfig::playcover` 预设；6 个 mock 动态库契约测试。尚未接真实 MaaCore / 设备。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（143 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
-- 尚未实现：MaaCore 原生 FFI 与资源管理、worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）。
+- 尚未实现：资源安装/更新/校验、worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）、真实设备验收；原生薄封装仅经 mock 动态库验证。
 
 ## 目标
 
@@ -201,7 +202,7 @@ Loading → Idle → Connecting → Ready ⇄ Running
 
 - MaaCore 版本与资源钉法（仓库调研为 v6.23.4）：由 `maa-mcp` 内建安装/更新/校验（见「MaaCore 安装、更新与校验」）；默认通道与版本待定。
 - 设备/模拟器来源与真实设备验收：本机使用 maa-cli 的 PlayCover 预设（见「设备 profile 与 PlayCover」）；真实设备验收仍受 M2-03 阻塞。
-- `maa-tool` 的 FFI 方案：复用 maa-cli 的 Rust 绑定（`maa-core`/`maa-sys`，AGPL-3.0-only）还是自写薄封装（`libloading` + `extern "C"` 声明）；许可证兼容待定。
+- `maa-tool` 的 FFI 方案：已选**自写薄封装**（[ADR-014](../decisions/014-maa-core-ffi.md)），不复用 maa-cli 的 Rust 绑定（AGPL-3.0-only）。
 - token 分发、默认端口、job/事件保留期、`wait_job` 默认/上限、最长 job 时长等默认值。
 - harness 接入真实执行的方式（MCP 客户端 vs 内嵌 `maa-tool`）与时间。
 - 是否/何时需要 MaaFramework 的通用原语（点击/滑动/通用识别）以及独立权限模型。
@@ -210,5 +211,5 @@ Loading → Idle → Connecting → Ready ⇄ Running
 ## 参考
 
 - [MaaCore 接口调研](../maa-backend.md)
-- [ADR-001 独立 Harness](../decisions/001-independent-harness.md) · [ADR-003 证据核验](../decisions/003-maacore-evidence.md) · [ADR-005 进程与配置边界](../decisions/005-offline-boundaries.md) · [ADR-013 MCP daemon](../decisions/013-maa-mcp-daemon.md)
+- [ADR-001 独立 Harness](../decisions/001-independent-harness.md) · [ADR-003 证据核验](../decisions/003-maacore-evidence.md) · [ADR-005 进程与配置边界](../decisions/005-offline-boundaries.md) · [ADR-013 MCP daemon](../decisions/013-maa-mcp-daemon.md) · [ADR-014 MaaCore FFI](../decisions/014-maa-core-ffi.md)
 - [MaaFramework](https://github.com/MaaXYZ/MaaFramework/) · [MaaMCP](https://github.com/MAA-AI/MaaMCP)
