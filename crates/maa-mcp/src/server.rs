@@ -134,7 +134,7 @@ pub struct Server {
 }
 
 struct ServerInner {
-    engine: Engine,
+    engine: Mutex<Engine>,
     config: ServerConfig,
     sessions: Mutex<HashMap<String, ()>>,
     next_session: AtomicU64,
@@ -155,7 +155,7 @@ impl Server {
     ) -> Self {
         Self {
             inner: Arc::new(ServerInner {
-                engine,
+                engine: Mutex::new(engine),
                 config,
                 sessions: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(0),
@@ -179,6 +179,15 @@ impl Server {
     /// Reflect a non-ready resource loading state in `maa_get_capabilities`.
     pub fn set_loading_state(&self, state: impl Into<String>) {
         *self.inner.loading_state.lock().unwrap() = state.into();
+    }
+
+    /// Replace the engine after a background MaaCore resource load finishes.
+    pub fn set_engine(&self, engine: Engine) {
+        *self.inner.engine.lock().unwrap() = engine;
+    }
+
+    fn engine(&self) -> Engine {
+        self.inner.engine.lock().unwrap().clone()
     }
 
     pub fn config(&self) -> &ServerConfig {
@@ -412,8 +421,17 @@ impl Server {
         let _device_guard = device_lock.as_ref().map(|lock| lock.lock().unwrap());
         match name {
             "maa_get_capabilities" => {
-                let caps = self.inner.engine.capabilities();
                 let loading = self.inner.loading_state.lock().unwrap().clone();
+                if loading != "ready" {
+                    return Ok(success(&json!({
+                        "daemon_version": protocol::SERVER_VERSION,
+                        "core_version": null,
+                        "resource_version": null,
+                        "task_types": [],
+                        "loading_state": loading,
+                    })));
+                }
+                let caps = self.engine().capabilities();
                 Ok(success(&json!({
                     "daemon_version": protocol::SERVER_VERSION,
                     "core_version": caps.core_version,
@@ -422,20 +440,35 @@ impl Server {
                     "loading_state": loading,
                 })))
             }
-            "maa_list_devices" => to_success(&json!({"devices": self.inner.engine.devices()})),
+            "maa_list_devices" => {
+                let loading = self.inner.loading_state.lock().unwrap().clone();
+                if loading != "ready" {
+                    let devices: Vec<Value> = self
+                        .engine()
+                        .devices()
+                        .into_iter()
+                        .map(|status| json!({"device_id": status.device_id, "state": "loading"}))
+                        .collect();
+                    Ok(success(
+                        &json!({"devices": devices, "loading_state": loading}),
+                    ))
+                } else {
+                    to_success(&json!({"devices": self.engine().devices()}))
+                }
+            }
             "maa_get_device_status" => {
                 let device = DeviceId::new(require_str(args, "device_id")?);
-                tool_result(self.inner.engine.device_status(&device))
+                tool_result(self.engine().device_status(&device))
             }
             "maa_connect" => {
                 let device = DeviceId::new(require_str(args, "device_id")?);
-                tool_result(self.inner.engine.connect(&device))
+                tool_result(self.engine().connect(&device))
             }
             "maa_start_game" => self.start_game(args),
             "maa_submit_job" => self.submit_job(args),
             "maa_get_job" => {
                 let job = JobId::new(require_str(args, "job_id")?);
-                tool_result(self.inner.engine.get_job(&job))
+                tool_result(self.engine().get_job(&job))
             }
             "maa_wait_job" => {
                 let job = JobId::new(require_str(args, "job_id")?);
@@ -443,8 +476,7 @@ impl Server {
                     .unwrap_or(self.inner.config.default_wait_job_ms)
                     .min(self.inner.config.max_wait_job_ms);
                 tool_result(
-                    self.inner
-                        .engine
+                    self.engine()
                         .wait_job(&job, Duration::from_millis(timeout_ms)),
                 )
             }
@@ -452,15 +484,15 @@ impl Server {
                 let job = JobId::new(require_str(args, "job_id")?);
                 let cursor = optional_u64(args, "cursor")?.unwrap_or(0);
                 let limit = optional_u64(args, "limit")?.unwrap_or(100) as usize;
-                tool_result(self.inner.engine.events(&job, cursor, limit))
+                tool_result(self.engine().events(&job, cursor, limit))
             }
             "maa_cancel_job" => {
                 let job = JobId::new(require_str(args, "job_id")?);
-                tool_result(self.inner.engine.cancel_job(&job))
+                tool_result(self.engine().cancel_job(&job))
             }
             "maa_screenshot" => {
                 let device = DeviceId::new(require_str(args, "device_id")?);
-                match self.inner.engine.screenshot(&device) {
+                match self.engine().screenshot(&device) {
                     Ok(bytes) => Ok(json!({
                         "content": [{
                             "type": "image",
@@ -478,7 +510,7 @@ impl Server {
 
     fn start_game(&self, args: &Map<String, Value>) -> Result<Value, RpcFailure> {
         let device = DeviceId::new(require_str(args, "device_id")?);
-        let status = match self.inner.engine.device_status(&device) {
+        let status = match self.engine().device_status(&device) {
             Ok(status) => status,
             Err(error) => return Ok(failure_result(&error)),
         };
@@ -557,7 +589,7 @@ impl Server {
             tasks.push(TaskSpec::new(task_type, params));
         }
         let idempotency_key = require_str(args, "idempotency_key")?;
-        tool_result(self.inner.engine.submit(&device, tasks, idempotency_key))
+        tool_result(self.engine().submit(&device, tasks, idempotency_key))
     }
 
     fn new_session(&self) -> String {

@@ -640,3 +640,29 @@ fn start_game_is_a_tool_error_without_launcher_config_or_during_a_job() {
     assert_eq!(busy["result"]["isError"], true);
     assert_eq!(text_content(&busy)["code"], "DEVICE_BUSY");
 }
+
+#[test]
+fn loading_state_is_visible_and_engine_can_be_swapped_after_load() {
+    let server = make_server(ServerConfig::default());
+    server.set_loading_state("loading");
+    let session = initialize(&server);
+
+    let caps = call(&server, &session, "maa_get_capabilities", json!({}));
+    let caps = text_content(&caps);
+    assert_eq!(caps["loading_state"], "loading");
+    assert!(caps["core_version"].is_null());
+    assert_eq!(caps["task_types"].as_array().unwrap().len(), 0);
+
+    let listed = text_content(&call(&server, &session, "maa_list_devices", json!({})));
+    assert_eq!(listed["devices"][0]["state"], "loading");
+
+    let loaded = Engine::new(Arc::new(FakeBackend::new(&["another-device"]))).unwrap();
+    server.set_engine(loaded);
+    server.set_loading_state("ready");
+    let caps = text_content(&call(&server, &session, "maa_get_capabilities", json!({})));
+    assert_eq!(caps["loading_state"], "ready");
+    assert_eq!(caps["core_version"], "fake-core-1");
+    let listed = text_content(&call(&server, &session, "maa_list_devices", json!({})));
+    assert_eq!(listed["devices"][0]["device_id"], "another-device");
+    assert_eq!(listed["devices"][0]["state"], "idle");
+}

@@ -4,7 +4,7 @@ use maa_tool::{
 };
 use serde_json::json;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 fn task(kind: &str) -> TaskSpec {
@@ -174,7 +174,7 @@ fn cancel_job_stops_running_work() {
 }
 
 #[test]
-fn backend_panic_marks_job_unknown_and_releases_device() {
+fn backend_panic_marks_job_unknown_and_sets_restarting() {
     let (engine, device) = connected(FakeBackend::new(&["emu-1"]).with_mode(FakeMode::Panic));
     let submitted = engine
         .submit(&device, vec![task("Fight")], "panic")
@@ -186,7 +186,7 @@ fn backend_panic_marks_job_unknown_and_releases_device() {
     assert_eq!(done.status.error.as_ref().unwrap().code, "backend_panic");
     assert_eq!(
         engine.device_status(&device).unwrap().state,
-        DeviceState::Ready
+        DeviceState::Restarting
     );
 }
 
@@ -594,4 +594,105 @@ fn tool_error_serializes_to_mcp_shape() {
     let missing = serde_json::to_value(ToolError::DeviceNotFound(DeviceId::new("nope"))).unwrap();
     assert_eq!(missing["code"], "DEVICE_NOT_FOUND");
     assert!(missing.get("details").is_none());
+}
+
+struct HealthBackend {
+    inner: FakeBackend,
+    healthy: AtomicBool,
+}
+
+impl Backend for HealthBackend {
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn devices(&self) -> Vec<DeviceId> {
+        self.inner.devices()
+    }
+
+    fn connect(&self, device: &DeviceId) -> Result<(), ToolError> {
+        self.inner.connect(device)
+    }
+
+    fn disconnect(&self, device: &DeviceId) -> Result<(), ToolError> {
+        self.inner.disconnect(device)
+    }
+
+    fn run(&self, request: RunRequest) -> RunOutcome {
+        self.inner.run(request)
+    }
+
+    fn cancel(&self, job_id: &JobId) -> Result<(), ToolError> {
+        self.inner.cancel(job_id)
+    }
+
+    fn screenshot(&self, device: &DeviceId) -> Result<Vec<u8>, ToolError> {
+        self.inner.screenshot(device)
+    }
+
+    fn is_connected(&self, _device: &DeviceId) -> bool {
+        self.healthy.load(Ordering::SeqCst)
+    }
+}
+
+fn wait_for(mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition not reached in time"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn heartbeat_failure_marks_ready_device_reconnecting_and_allows_reconnect() {
+    let backend = Arc::new(HealthBackend {
+        inner: FakeBackend::new(&["emu-1"]),
+        healthy: AtomicBool::new(true),
+    });
+    let config = EngineConfig {
+        heartbeat_interval: Some(Duration::from_millis(10)),
+        heartbeat_failure_threshold: 3,
+        ..EngineConfig::default()
+    };
+    let engine = Engine::with_config(backend.clone(), config).unwrap();
+    let device = DeviceId::new("emu-1");
+    engine.connect(&device).unwrap();
+
+    backend.healthy.store(false, Ordering::SeqCst);
+    wait_for(|| engine.device_status(&device).unwrap().state == DeviceState::Reconnecting);
+
+    backend.healthy.store(true, Ordering::SeqCst);
+    assert_eq!(engine.connect(&device).unwrap().state, DeviceState::Ready);
+}
+
+#[test]
+fn heartbeat_failure_marks_active_job_unknown() {
+    let backend = Arc::new(HealthBackend {
+        inner: FakeBackend::new(&["emu-1"]).with_delay(Duration::from_millis(500)),
+        healthy: AtomicBool::new(true),
+    });
+    let config = EngineConfig {
+        heartbeat_interval: Some(Duration::from_millis(10)),
+        heartbeat_failure_threshold: 3,
+        ..EngineConfig::default()
+    };
+    let engine = Engine::with_config(backend.clone(), config).unwrap();
+    let device = DeviceId::new("emu-1");
+    engine.connect(&device).unwrap();
+    let submitted = engine
+        .submit(&device, vec![task("Fight")], "heartbeat-job")
+        .unwrap();
+    wait_for(|| engine.get_job(&submitted.job_id).unwrap().state == JobState::Running);
+
+    backend.healthy.store(false, Ordering::SeqCst);
+    wait_for(|| engine.get_job(&submitted.job_id).unwrap().state == JobState::Unknown);
+    let status = engine.get_job(&submitted.job_id).unwrap();
+    assert_eq!(status.error.as_ref().unwrap().code, "connection_lost");
+    assert_eq!(
+        engine.device_status(&device).unwrap().state,
+        DeviceState::Reconnecting
+    );
 }

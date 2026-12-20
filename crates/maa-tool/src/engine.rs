@@ -33,6 +33,10 @@ pub struct EngineConfig {
     pub max_params_bytes: usize,
     /// Wall-clock limit for one job; a job that exceeds it ends as `unknown`.
     pub job_timeout: Option<Duration>,
+    /// Optional heartbeat interval. `None` disables the connection monitor.
+    pub heartbeat_interval: Option<Duration>,
+    /// Consecutive failed health probes before a device is marked Reconnecting.
+    pub heartbeat_failure_threshold: usize,
 }
 
 impl Default for EngineConfig {
@@ -44,6 +48,8 @@ impl Default for EngineConfig {
             max_tasks_per_job: 16,
             max_params_bytes: 64 * 1024,
             job_timeout: None,
+            heartbeat_interval: None,
+            heartbeat_failure_threshold: 3,
         }
     }
 }
@@ -89,6 +95,7 @@ struct EngineState {
     devices: BTreeMap<DeviceId, DeviceSlot>,
     jobs: BTreeMap<JobId, Arc<JobSlot>>,
     idempotency: BTreeMap<String, IdempotencyRecord>,
+    heartbeat_failures: BTreeMap<DeviceId, usize>,
 }
 
 struct DeviceSlot {
@@ -183,6 +190,7 @@ impl Engine {
 
     /// Build an engine with explicit [`EngineConfig`] limits.
     pub fn with_config(backend: Arc<dyn Backend>, config: EngineConfig) -> Result<Self, ToolError> {
+        let heartbeat_interval = config.heartbeat_interval;
         let mut devices = BTreeMap::new();
         for id in backend.devices() {
             if devices
@@ -202,18 +210,30 @@ impl Engine {
                 )));
             }
         }
-        Ok(Self {
-            inner: Arc::new(EngineInner {
-                backend,
-                config,
-                next_job: AtomicU64::new(0),
-                state: Mutex::new(EngineState {
-                    devices,
-                    jobs: BTreeMap::new(),
-                    idempotency: BTreeMap::new(),
-                }),
+        let inner = Arc::new(EngineInner {
+            backend,
+            config,
+            next_job: AtomicU64::new(0),
+            state: Mutex::new(EngineState {
+                devices,
+                jobs: BTreeMap::new(),
+                idempotency: BTreeMap::new(),
+                heartbeat_failures: BTreeMap::new(),
             }),
-        })
+        });
+        if let Some(interval) = heartbeat_interval {
+            let weak = Arc::downgrade(&inner);
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(interval);
+                    let Some(inner) = weak.upgrade() else {
+                        break;
+                    };
+                    heartbeat_tick(&inner);
+                }
+            });
+        }
+        Ok(Self { inner })
     }
 
     pub fn capabilities(&self) -> Capabilities {
@@ -270,7 +290,9 @@ impl Engine {
                     .expect("device disappeared");
                 slot.state = DeviceState::Ready;
                 slot.last_heartbeat_ms = Some(now_ms());
-                Ok(slot.status(device_id))
+                let status = slot.status(device_id);
+                state.heartbeat_failures.remove(device_id);
+                Ok(status)
             }
             Err(error) => {
                 let mut state = self.inner.state.lock().unwrap();
@@ -670,6 +692,8 @@ fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
         } else {
             outcome
         };
+    let worker_crashed =
+        matches!(&outcome, RunOutcome::Unknown(error) if error.code == "backend_panic");
     let now = now_ms();
     let mut state = inner.state.lock().unwrap();
     let mut data = slot.data.lock().unwrap();
@@ -701,11 +725,75 @@ fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
     {
         device.active_job = None;
         if matches!(device.state, DeviceState::Running | DeviceState::Stopping) {
-            device.state = DeviceState::Ready;
+            device.state = if worker_crashed {
+                DeviceState::Restarting
+            } else {
+                DeviceState::Ready
+            };
         }
         device.last_heartbeat_ms = Some(now);
     }
     slot.done.notify_all();
+}
+
+fn heartbeat_tick(inner: &Arc<EngineInner>) {
+    let ids: Vec<DeviceId> = inner
+        .state
+        .lock()
+        .unwrap()
+        .devices
+        .keys()
+        .cloned()
+        .collect();
+    for id in ids {
+        let state = match inner.state.lock().unwrap().devices.get(&id) {
+            Some(slot) => slot.state,
+            None => continue,
+        };
+        if !matches!(state, DeviceState::Ready | DeviceState::Running) {
+            continue;
+        }
+        let healthy = inner.backend.is_connected(&id);
+        let now = now_ms();
+        let mut state = inner.state.lock().unwrap();
+        if healthy {
+            state.heartbeat_failures.insert(id.clone(), 0);
+            if let Some(slot) = state.devices.get_mut(&id) {
+                slot.last_heartbeat_ms = Some(now);
+            }
+            continue;
+        }
+        let count = state.heartbeat_failures.entry(id.clone()).or_insert(0);
+        *count += 1;
+        if *count < inner.config.heartbeat_failure_threshold {
+            continue;
+        }
+        state.heartbeat_failures.remove(&id);
+        let job = match state.devices.get_mut(&id) {
+            Some(slot) if slot.state == DeviceState::Running => {
+                slot.state = DeviceState::Reconnecting;
+                slot.active_job
+                    .clone()
+                    .and_then(|job_id| state.jobs.get(&job_id).cloned())
+            }
+            Some(slot) if slot.state == DeviceState::Ready => {
+                slot.state = DeviceState::Reconnecting;
+                None
+            }
+            _ => None,
+        };
+        drop(state);
+        if let Some(job) = job {
+            finish_job(
+                inner,
+                &job,
+                RunOutcome::Unknown(ErrorInfo::new(
+                    "connection_lost",
+                    "heartbeat failed; job result is unknown",
+                )),
+            );
+        }
+    }
 }
 
 fn spawn_timeout_watchdog(inner: &Arc<EngineInner>, slot: &Arc<JobSlot>, timeout: Duration) {

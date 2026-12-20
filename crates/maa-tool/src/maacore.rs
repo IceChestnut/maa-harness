@@ -470,6 +470,16 @@ impl Backend for MaaCoreBackend {
         Ok(())
     }
 
+    fn is_connected(&self, device_id: &DeviceId) -> bool {
+        match self.device(device_id) {
+            Ok(device) => {
+                let handle = device.handle.load(Ordering::SeqCst);
+                unsafe { (self.api.asst_connected)(handle) == 1 }
+            }
+            Err(_) => false,
+        }
+    }
+
     fn screenshot(&self, device_id: &DeviceId) -> Result<Vec<u8>, ToolError> {
         let device = self.device(device_id)?;
         let handle = device.handle.load(Ordering::SeqCst);

@@ -263,6 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
+    let mut pending_core: Option<MaaCoreConfig> = None;
     let engine =
         if let (Some(library), Some(resource)) = (&options.core_library, &options.core_resource) {
             let profiles = options
@@ -280,7 +281,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut core = MaaCoreConfig::new(library.clone(), resource.clone(), profiles);
             core.user_dir = options.core_user_dir.clone();
             core.resource_version = maa_mcp::installer::read_resource_version(resource);
-            Engine::new(Arc::new(MaaCoreBackend::load(core)?))?
+            pending_core = Some(core);
+            // Answer initialize while the native library and resources load.
+            let devices: Vec<&str> = options.devices.iter().map(String::as_str).collect();
+            Engine::new(Arc::new(FakeBackend::new(&devices)))?
         } else if options.core_library.is_some() || options.core_resource.is_some() {
             return Err("--maa-core-library and --maa-core-resource must be given together".into());
         } else {
@@ -299,7 +303,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.playcover_launchers.insert(device, launch);
     }
     let server = Server::new(engine, config);
+    if pending_core.is_some() {
+        server.set_loading_state("loading");
+    }
     let listener = TcpListener::bind(&options.listen)?;
+    if let Some(core) = pending_core {
+        let loading_server = server.clone();
+        std::thread::spawn(move || match MaaCoreBackend::load(core) {
+            Ok(backend) => match Engine::new(Arc::new(backend)) {
+                Ok(engine) => {
+                    loading_server.set_engine(engine);
+                    loading_server.set_loading_state("ready");
+                }
+                Err(error) => {
+                    eprintln!("maa-mcp: failed to start MaaCore engine: {error}");
+                    loading_server.set_loading_state(format!("failed: {error}"));
+                }
+            },
+            Err(error) => {
+                eprintln!("maa-mcp: failed to load MaaCore: {error}");
+                loading_server.set_loading_state(format!("failed: {error}"));
+            }
+        });
+    }
     eprintln!("maa-mcp listening on http://{}/mcp", options.listen);
     if server.config().tokens.is_empty() {
         eprintln!("maa-mcp: warning: no bearer token configured; authentication is disabled");

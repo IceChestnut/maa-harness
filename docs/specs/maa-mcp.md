@@ -13,9 +13,10 @@
 - 2026-12-20：PlayCover 真机「启动游戏+登录」验证通过——`maa_start_game` 后 `maa_submit_job` 单个 `StartUp`（client_type=Official）；23.4s 后 `succeeded`，elapsed_ms 26541，28 条回调事件（SubTaskStart 12 / SubTaskCompleted 12 / TaskChainStart + SubTaskExtraInfo + TaskChainCompleted + AllTasksCompleted 各 1）；截图从「罗德岛」标题页进入主界面（1280×720）。未提交 Fight/Copilot 等消耗资源的真实作业。
 - 2026-12-20：`crates/maa-mcp/src/installer.rs` 资源安装/更新/校验落地——manifest（api.maa.plus 的 stable/beta/alpha）→按 OS/arch 选资产→多源下载 `.part`→size + 可选 SHA-256→安全解压（拒绝绝对路径/`..`）→`versions/<v>/{lib,resource}` 原子切换，`install.json` 记 version/channel/sha256/installed_at/source/previous；`maa-mcp install|update|verify|status` CLI（`--root`/`--channel`/`--version`/`--manifest-base`/`--deep`/`--no-resource`/`--check`）。7 个本地 fixture 测试；`maa_get_capabilities.resource_version` 从 `<resource>/version.json` 的 `last_updated` 读取。未跑真实下载。
 - 2026-12-20：M2-02b 失败路径补测——mock 动态库新增 AsstLoadResource 失败、AsstConnect 失败、连接超时、AsstStart 失败，`maa-tool` maacore 测试 9 个（+3）。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（157 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：生命周期补齐——`EngineConfig.heartbeat_interval`/`heartbeat_failure_threshold` 启动心跳监控（`Backend::is_connected`，MaaCoreBackend 映射 `AsstConnected`），连续失败 → `DeviceState::Reconnecting`，活跃 job → `unknown`（connection_lost）；worker panic → `DeviceState::Restarting`；`maa-mcp` 启动时 `loading_state=loading` 并在后台加载 MaaCore，完成后 `set_engine` → `ready`（`maa_get_capabilities`/`maa_list_devices` 反映 loading）；+3 tests。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（160 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
-- 尚未实现：worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
+- 尚未实现：worker 自动重启（当前只标 `Restarting`，未自动重建 worker）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
 
 ## 目标
 
