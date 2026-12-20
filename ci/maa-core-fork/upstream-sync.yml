@@ -1,0 +1,160 @@
+name: Sync upstream MaaCore
+
+# Template for the fork repository (IceChestnut/MaaAssistantArknights).
+# Copy this file to .github/workflows/upstream-sync.yml on the fork's default
+# branch (stone-guard). See README.md next to this template for the setup.
+#
+# Every day (or on demand) it fetches upstream, merges the newest v* release
+# tag into the patched branch, pushes a sync/* branch and opens a pull request.
+# Auto-merge is requested so the fork's CI decides whether it lands.
+on:
+  schedule:
+    - cron: '23 3 * * *' # 03:23 UTC = 11:23 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Upstream tag or branch to merge (empty = newest v* tag)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: MaaAssistantArknights/MaaAssistantArknights
+  BASE_BRANCH: stone-guard
+  # A PAT (secret SYNC_TOKEN) is needed so that pushes / PRs created here can
+  # trigger the fork's CI workflows: events created with GITHUB_TOKEN do not
+  # start new workflow runs. Falls back to GITHUB_TOKEN when unset.
+  SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the patched branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          fetch-depth: 0
+          token: ${{ env.SYNC_TOKEN || github.token }}
+          persist-credentials: true
+
+      - name: Fetch upstream and resolve target
+        id: target
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --force --tags upstream
+          ref="${INPUT_REF:-}"
+          if [ -z "$ref" ]; then
+            ref="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          fi
+          if [ -z "$ref" ]; then
+            echo '::error::no upstream tag found'
+            exit 1
+          fi
+          target="$(git rev-parse --verify --quiet "refs/tags/${ref}^{commit}" || true)"
+          if [ -z "$target" ]; then
+            git fetch --force upstream "$ref"
+            target="$(git rev-parse FETCH_HEAD)"
+          fi
+          {
+            echo "ref=$ref"
+            echo "target=$target"
+            if git merge-base --is-ancestor "$target" HEAD; then
+              echo "already=true"
+            else
+              echo "already=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+          echo "resolved $ref -> $target"
+
+      - name: Try merge upstream
+        id: merge
+        if: steps.target.outputs.already == 'false'
+        env:
+          REF: ${{ steps.target.outputs.ref }}
+          TARGET: ${{ steps.target.outputs.target }}
+        run: |
+          set -euo pipefail
+          safe="$(printf '%s' "$REF" | tr '/:@ ' '----')"
+          branch="sync/upstream-${safe}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "conflicts=" >> "$GITHUB_OUTPUT"
+          if git merge --no-ff --no-edit "$TARGET"; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "clean=false" >> "$GITHUB_OUTPUT"
+            files="$(git diff --name-only --diff-filter=U | tr '\n' ' ' || true)"
+            echo "conflicts=$files" >> "$GITHUB_OUTPUT"
+            git merge --abort || true
+          fi
+
+      - name: Open or update the sync pull request
+        id: pr
+        if: steps.merge.outputs.clean == 'true'
+        env:
+          GH_TOKEN: ${{ env.SYNC_TOKEN || github.token }}
+          REF: ${{ steps.target.outputs.ref }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+          body="$(printf '%s\n' \
+            "Automated merge of upstream \`${REF}\` into \`${BASE_BRANCH}\`." \
+            "" \
+            "Wait for the fork's CI to pass; auto-merge lands the PR when it is green.")"
+          number="$(gh pr list --head "$BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$number" ]; then
+            url="$(gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Upstream sync: ${REF}" --body "$body")"
+            number="${url##*/}"
+          else
+            gh pr edit "$number" --title "Upstream sync: ${REF}" --body "$body" >/dev/null
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          gh pr merge "$number" --auto --merge \
+            || echo '::warning::auto-merge is not enabled or unavailable; merge the PR manually'
+
+      - name: Open an issue when the merge conflicts
+        if: steps.merge.outputs.clean == 'false'
+        env:
+          GH_TOKEN: ${{ env.SYNC_TOKEN || github.token }}
+          REF: ${{ steps.target.outputs.ref }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+        run: |
+          set -euo pipefail
+          title="Upstream sync conflict: ${REF}"
+          body="$(printf '%s\n' \
+            "Automatic merge of upstream \`${REF}\` into \`${BASE_BRANCH}\` has conflicts." \
+            "" \
+            "Conflicting files: ${CONFLICTS:-unknown}" \
+            "" \
+            "Resolve locally:" \
+            "\`\`\`sh" \
+            "git fetch upstream --tags" \
+            "git checkout ${BASE_BRANCH}" \
+            "git merge ${REF}" \
+            "# resolve conflicts, then" \
+            "git push" \
+            "\`\`\`" \
+            "" \
+            "Opened by .github/workflows/upstream-sync.yml.")"
+          existing="$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+          exit 1

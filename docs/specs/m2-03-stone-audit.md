@@ -35,6 +35,8 @@
 | B. 资源层 guard | 利用 `AsstLoadResource` 可重复调用（[AsstCaller.cpp:55](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.4/src/MaaCore/AsstCaller.cpp#L55)；maa-cli 按 base→global→platform_diff→user 逐层加载）和 `TaskData::lazy_parse` 的同名任务字段覆盖（[TaskData.cpp:70](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.4/src/MaaCore/Config/TaskData.cpp#L70)，带 `baseTask` 则整体替换），最后加载一层把 `UseStone`/`StoneConfirm` 改成不点击/终止 | 快、不改 C++；依赖任务名与 schema，资源更新需维护 |
 | C. 运行时守卫 | 监听原始回调，`SubTaskStart.details.task` 以 `StoneConfirm`/`UseStone` 结尾就 `AsstStop`；或截图 OCR 到「使用至纯源石」弹窗立刻停 | 只能纵深防御，事后止损，不能作为验收依据 |
 
+**已选 A：fork maa-core。** 上游自动同步的 GitHub Actions 模板与设置说明见 [`ci/maa-core-fork/`](../../ci/maa-core-fork/README.md)（`upstream-sync.yml`：每天拉 upstream 最新 `v*` tag → 合并 `stone-guard` → 开 PR → 自动合并；冲突则开 issue）。
+
 ## 已落地的输入闸门（maa-mcp）
 
 在拿到 A/B 的保障之前，先挡住客户端入口（`crates/maa-mcp/src/server.rs` 的 `apply_task_guards`）：
