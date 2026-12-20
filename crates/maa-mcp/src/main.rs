@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use maa_mcp::{AccessToken, DEFAULT_BIND, PlayCoverLaunchConfig, Server, ServerConfig, serve};
-use maa_tool::{Engine, FakeBackend};
+use maa_tool::{Engine, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig};
 
 struct Options {
     listen: String,
@@ -20,13 +20,17 @@ struct Options {
     instance_lock: Option<PathBuf>,
     delay_ms: u64,
     playcover: Vec<(String, PlayCoverLaunchConfig)>,
+    core_library: Option<PathBuf>,
+    core_resource: Option<PathBuf>,
+    core_user_dir: Option<PathBuf>,
 }
 
 fn usage() -> &'static str {
     "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
-     Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend."
+                    \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
+     Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend unless the two --maa-core-* paths are given."
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -39,6 +43,9 @@ fn parse_args() -> Result<Options, String> {
         instance_lock: None,
         delay_ms: 0,
         playcover: Vec::new(),
+        core_library: None,
+        core_resource: None,
+        core_user_dir: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -78,12 +85,26 @@ fn parse_args() -> Result<Options, String> {
                     PlayCoverLaunchConfig::new(bundle_id, address),
                 ));
             }
+            "--maa-core-library" => {
+                options.core_library = Some(PathBuf::from(value("--maa-core-library")?))
+            }
+            "--maa-core-resource" => {
+                options.core_resource = Some(PathBuf::from(value("--maa-core-resource")?))
+            }
+            "--maa-core-user-dir" => {
+                options.core_user_dir = Some(PathBuf::from(value("--maa-core-user-dir")?))
+            }
             "--help" | "-h" => return Err(usage().into()),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
     }
-    if options.devices.is_empty() {
+    if options.devices.is_empty() && options.playcover.is_empty() {
         options.devices.push("emu-1".into());
+    }
+    for (device, _) in &options.playcover {
+        if !options.devices.contains(device) {
+            options.devices.push(device.clone());
+        }
     }
     Ok(options)
 }
@@ -133,9 +154,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
-    let devices: Vec<&str> = options.devices.iter().map(String::as_str).collect();
-    let backend = FakeBackend::new(&devices).with_delay(Duration::from_millis(options.delay_ms));
-    let engine = Engine::new(Arc::new(backend))?;
+    let engine =
+        if let (Some(library), Some(resource)) = (&options.core_library, &options.core_resource) {
+            let profiles = options
+                .devices
+                .iter()
+                .map(
+                    |id| match options.playcover.iter().find(|(device, _)| device == id) {
+                        Some((_, launch)) => {
+                            MaaCoreDeviceConfig::playcover(id.clone(), launch.address.clone())
+                        }
+                        None => MaaCoreDeviceConfig::new(id.clone(), "emulator-5554"),
+                    },
+                )
+                .collect();
+            let mut core = MaaCoreConfig::new(library.clone(), resource.clone(), profiles);
+            core.user_dir = options.core_user_dir.clone();
+            Engine::new(Arc::new(MaaCoreBackend::load(core)?))?
+        } else if options.core_library.is_some() || options.core_resource.is_some() {
+            return Err("--maa-core-library and --maa-core-resource must be given together".into());
+        } else {
+            let devices: Vec<&str> = options.devices.iter().map(String::as_str).collect();
+            let backend =
+                FakeBackend::new(&devices).with_delay(Duration::from_millis(options.delay_ms));
+            Engine::new(Arc::new(backend))?
+        };
     let mut config = ServerConfig {
         tokens: options.tokens,
         allowed_origins: options.origins,

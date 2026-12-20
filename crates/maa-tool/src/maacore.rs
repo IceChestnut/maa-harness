@@ -36,6 +36,7 @@ type FnStart = unsafe extern "system" fn(AsstHandle) -> AsstBool;
 type FnStop = unsafe extern "system" fn(AsstHandle) -> AsstBool;
 type FnConnected = unsafe extern "system" fn(AsstHandle) -> AsstBool;
 type FnGetImage = unsafe extern "system" fn(AsstHandle, *mut c_void, AsstSize) -> AsstSize;
+type FnAsyncScreencap = unsafe extern "system" fn(AsstHandle, AsstBool) -> i32;
 
 /// `AsstInstanceOptionKey::TouchMode`
 const INSTANCE_OPTION_TOUCH_MODE: i32 = 2;
@@ -168,6 +169,7 @@ struct MaaCoreApi {
     asst_stop: FnStop,
     asst_connected: FnConnected,
     asst_get_image: FnGetImage,
+    asst_async_screencap: FnAsyncScreencap,
 }
 
 impl MaaCoreApi {
@@ -204,6 +206,7 @@ impl MaaCoreApi {
             asst_stop: symbol!("AsstStop", FnStop),
             asst_connected: symbol!("AsstConnected", FnConnected),
             asst_get_image: symbol!("AsstGetImage", FnGetImage),
+            asst_async_screencap: symbol!("AsstAsyncScreencap", FnAsyncScreencap),
             _library: library,
         })
     }
@@ -470,6 +473,11 @@ impl Backend for MaaCoreBackend {
     fn screenshot(&self, device_id: &DeviceId) -> Result<Vec<u8>, ToolError> {
         let device = self.device(device_id)?;
         let handle = device.handle.load(Ordering::SeqCst);
+        // AsstGetImage only returns the most recent screenshot; ask MaaCore
+        // to take a fresh one first (maa-core's get_fresh_image does the same).
+        if unsafe { (self.api.asst_async_screencap)(handle, 1) } == 0 {
+            return Err(ToolError::Backend("AsstAsyncScreencap returned 0".into()));
+        }
         let mut size = 1024 * 1024;
         loop {
             let mut buffer = vec![0u8; size];

@@ -103,4 +103,10 @@ uint64_t AsstGetImage(void *handle, void *buff, uint64_t size) {
     return length;
 }
 
+int32_t AsstAsyncScreencap(void *handle, uint8_t block) {
+    (void)block;
+    ((MockHandle *)handle)->connected = 1;
+    return 1;
+}
+
 uint64_t AsstGetNullSize(void) { return 0; }
