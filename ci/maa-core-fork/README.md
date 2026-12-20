@@ -55,3 +55,7 @@ git push
 - 补丁分支的构建/测试 CI（MaaCore 是 C++/CMake 项目）还需要在 fork 里另加；本模板只负责「上游更新 → 合并 → PR → 自动合并」。
 - 每次合并后，`maa-harness` 侧要更新钉住的 fork commit / dylib 校验和（`docs/specs/m2-03-stone-audit.md` 的「待做」）。
 - PR 的创建/更新改用 REST API（`curl` + `jq`）：刚改默认分支的 fork 上 `gh pr create`（GraphQL）会报 "No commits between ..."，REST 的 `POST /pulls` 可以。原生 auto-merge 被拒时（checks 排队时 merge state 是 `unstable`），workflow 会直接 `PUT /pulls/{n}/merge` 重试合并。
+
+## 已落地补丁
+
+`stone-guard.patch` 是当前 `stone-guard` 分支上的 Copilot 禁碎石补丁（commit `6ee63e2`）：`CopilotTask::set_params` 增加 `stone` 参数（默认 0）并对所有 ProcessTask 子任务设置 `StoneConfirm`/`UseStone` 的 times limit。
