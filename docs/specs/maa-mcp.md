@@ -95,7 +95,7 @@ maa-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户�
 
 - `connection.preset = "PlayCover"`：不需要 `adb_path`（留空），`address` 为 PlayTools 地址（默认 `127.0.0.1:1717`，以 PlayCover 标题栏显示为准且必须可配置），`config` 用 macOS 默认的 `CompatMac`。
 - 选中该预设时自动派生出 `instance_options.touch_mode = MacPlayTools` 和 `resource.platform_diff_resource = iOS`（加载 iOS 平台差异资源），无需用户手填。
-- 可选自动启动：用 `client_type` 的 bundle id 打开 `~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app`，失败则 `open -b <bundle_id>`，并轮询 `address` 直到 TCP 可连接。
+- 可选自动启动（仿 maa-cli 的 PlayCoverApp，由 maa-mcp 适配层做；MaaCore 的 `PlayToolsController::start_game` 是 no-op）：用 `client_type` 的 bundle id 打开 `~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app`，失败则 `open -b <bundle_id>`，并轮询 `address` 直到 TCP 可连接。普通 ADB 控制器的 `StartUp` 任务在 `start_game_enabled=true` 时由 MaaCore 自己经 ADB 启动客户端。
 - PlayCover 不经过 ADB；`maa_list_devices` 列出的是 profile 的 `device_id`。
 
 ## 设备状态机与独占
