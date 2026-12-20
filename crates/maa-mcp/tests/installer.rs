@@ -318,3 +318,23 @@ fn manifest_parse_is_just_serde_and_missing_asset_is_named() {
     other.details.assets[0].name = "MAA-v6.23.4-other.zip".into();
     assert!(other.asset_for_platform().is_none());
 }
+
+#[test]
+fn resource_version_reads_last_updated_from_resource_version_json() {
+    let root = temp_root("resource-version");
+    std::fs::create_dir_all(root.join("resource")).unwrap();
+    std::fs::write(
+        root.join("resource/version.json"),
+        br#"{"last_updated":"2026-12-09 11:41:06.000"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        maa_mcp::installer::read_resource_version(&root).as_deref(),
+        Some("2026-12-09 11:41:06.000")
+    );
+    assert_eq!(
+        maa_mcp::installer::read_resource_version(&root.join("nope")),
+        None
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

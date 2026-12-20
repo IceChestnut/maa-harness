@@ -279,6 +279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect();
             let mut core = MaaCoreConfig::new(library.clone(), resource.clone(), profiles);
             core.user_dir = options.core_user_dir.clone();
+            core.resource_version = maa_mcp::installer::read_resource_version(resource);
             Engine::new(Arc::new(MaaCoreBackend::load(core)?))?
         } else if options.core_library.is_some() || options.core_resource.is_some() {
             return Err("--maa-core-library and --maa-core-resource must be given together".into());

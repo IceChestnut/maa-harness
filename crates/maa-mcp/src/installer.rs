@@ -62,6 +62,26 @@ pub fn manifest_url(base: &str, channel: &str) -> String {
     )
 }
 
+/// Read the resource metadata version (MaaResource's `resource/version.json`
+/// `last_updated`) so capabilities can report it instead of `null`.
+pub fn read_resource_version(resource_root: &Path) -> Option<String> {
+    for path in [
+        resource_root.join("resource/version.json"),
+        resource_root.join("version.json"),
+    ] {
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if let Some(updated) = value.get("last_updated").and_then(|v| v.as_str()) {
+            return Some(updated.to_owned());
+        }
+    }
+    None
+}
+
 /// The official asset name for this OS/architecture (MaaCore v6.23.4 naming).
 pub fn this_asset_name(version: &str) -> String {
     let tag = if version.starts_with('v') {
