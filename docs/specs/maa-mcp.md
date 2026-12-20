@@ -1,6 +1,6 @@
 # P-08 · MaaCore MCP daemon（设计稿）
 
-**进行中** · 2026-12-20 · maa-tool 核心、maa-mcp 首版 daemon 与 MaaCore 原生薄封装（mock 动态库契约测试）已落地，尚未接真实库
+**进行中** · 2026-12-20 · maa-tool 核心、maa-mcp 首版 daemon 与 MaaCore 原生薄封装已落地，PlayCover 真机只读与 StartUp 开始唤醒通过
 
 ## 实现状态
 
