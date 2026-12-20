@@ -112,20 +112,37 @@ jobs:
         run: |
           set -euo pipefail
           git push --force origin "HEAD:refs/heads/${BRANCH}"
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          auth=(-H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -H 'Content-Type: application/json')
           body="$(printf '%s\n' \
             "Automated merge of upstream \`${REF}\` into \`${BASE_BRANCH}\`." \
             "" \
             "Wait for the fork's CI to pass; auto-merge lands the PR when it is green.")"
-          number="$(gh pr list --head "$BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          # Use the REST API for PR create/update: on a fresh fork (default
+          # branch just changed) `gh pr create` (GraphQL) can fail with
+          # "No commits between ..." even though the branch is ahead.
+          number="$(curl -fsS "${auth[@]}" "${api}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}&base=${BASE_BRANCH}" | jq -r '.[0].number // empty')"
           if [ -z "$number" ]; then
-            url="$(gh pr create --base "$BASE_BRANCH" --head "$BRANCH" --title "Upstream sync: ${REF}" --body "$body")"
-            number="${url##*/}"
+            payload="$(jq -n --arg title "Upstream sync: ${REF}" --arg head "$BRANCH" --arg base "$BASE_BRANCH" --arg body "$body" '{title:$title,head:$head,base:$base,body:$body}')"
+            number="$(curl -fsS "${auth[@]}" -X POST "${api}/pulls" -d "$payload" | jq -r .number)"
           else
-            gh pr edit "$number" --title "Upstream sync: ${REF}" --body "$body" >/dev/null
+            payload="$(jq -n --arg title "Upstream sync: ${REF}" --arg body "$body" '{title:$title,body:$body}')"
+            curl -fsS "${auth[@]}" -X PATCH "${api}/pulls/${number}" -d "$payload" >/dev/null
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
-          gh pr merge "$number" --auto --merge \
-            || echo '::warning::auto-merge is not enabled or unavailable; merge the PR manually'
+          # Native auto-merge is best (it waits for required checks). If GitHub
+          # rejects it (e.g. merge state is "unstable" while checks queue),
+          # fall back to a direct merge with a short retry loop.
+          if ! gh pr merge "$number" --auto --merge; then
+            echo '::warning::auto-merge unavailable; trying a direct merge'
+            for attempt in 1 2 3 4 5; do
+              if curl -fsS "${auth[@]}" -X PUT "${api}/pulls/${number}/merge" \
+                -d "{\"merge_method\":\"merge\",\"commit_title\":\"Upstream sync: ${REF}\"}"; then
+                break
+              fi
+              sleep 5
+            done
+          fi
 
       - name: Open an issue when the merge conflicts
         if: steps.merge.outputs.clean == 'false'
