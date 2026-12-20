@@ -666,3 +666,53 @@ fn loading_state_is_visible_and_engine_can_be_swapped_after_load() {
     assert_eq!(listed["devices"][0]["device_id"], "another-device");
     assert_eq!(listed["devices"][0]["state"], "idle");
 }
+
+#[test]
+fn job_queries_survive_a_new_mcp_session() {
+    let server = make_server(ServerConfig::default());
+    let session = initialize(&server);
+    assert_eq!(
+        call(
+            &server,
+            &session,
+            "maa_connect",
+            json!({"device_id": "emu-1"})
+        )["result"]["isError"],
+        false
+    );
+    let submitted = call(
+        &server,
+        &session,
+        "maa_submit_job",
+        json!({"device_id":"emu-1","tasks":[{"type":"Fight"}],"idempotency_key":"cross-session"}),
+    );
+    let job_id = text_content(&submitted)["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let waited = call(
+        &server,
+        &session,
+        "maa_wait_job",
+        json!({"job_id": job_id, "timeout_ms": 5000}),
+    );
+    assert!(!text_content(&waited)["timed_out"].as_bool().unwrap());
+
+    // A fresh MCP session can still query the daemon-owned job.
+    let other_session = initialize(&server);
+    assert_ne!(session, other_session);
+    let got = text_content(&call(
+        &server,
+        &other_session,
+        "maa_get_job",
+        json!({"job_id": job_id}),
+    ));
+    assert_eq!(got["state"], "succeeded");
+    let events = text_content(&call(
+        &server,
+        &other_session,
+        "maa_get_job_events",
+        json!({"job_id": job_id, "cursor": 0, "limit": 100}),
+    ));
+    assert_eq!(events["next_cursor"], 2);
+}

@@ -24,10 +24,14 @@ static char MOCK_IMAGE[] = "mock-png-bytes";
 static int g_last_instance_option_key = -1;
 static char g_last_instance_option_value[64] = {0};
 static int g_load_resource_calls = 0;
+static int g_create_ex_calls = 0;
+static int g_destroy_calls = 0;
 
 int32_t mock_last_instance_option_key(void) { return g_last_instance_option_key; }
 const char *mock_last_instance_option_value(void) { return g_last_instance_option_value; }
 int32_t mock_load_resource_calls(void) { return g_load_resource_calls; }
+int32_t mock_create_ex_calls(void) { return g_create_ex_calls; }
+int32_t mock_destroy_calls(void) { return g_destroy_calls; }
 
 uint8_t AsstSetUserDir(const char *path) { (void)path; return 1; }
 uint8_t AsstLoadResource(const char *path) {
@@ -38,6 +42,7 @@ uint8_t AsstLoadResource(const char *path) {
 const char *AsstGetVersion(void) { return MOCK_VERSION; }
 
 void *AsstCreateEx(AsstApiCallback callback, void *custom_arg) {
+    g_create_ex_calls++;
     MockHandle *handle = (MockHandle *)calloc(1, sizeof(MockHandle));
     if (!handle) return NULL;
     handle->callback = callback;
@@ -49,7 +54,7 @@ void *AsstCreateEx(AsstApiCallback callback, void *custom_arg) {
     return handle;
 }
 
-void AsstDestroy(void *handle) { free(handle); }
+void AsstDestroy(void *handle) { g_destroy_calls++; free(handle); }
 
 uint8_t AsstSetInstanceOption(void *handle, int32_t key, const char *value) {
     (void)handle;

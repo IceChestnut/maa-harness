@@ -10,10 +10,11 @@ use crate::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, R
 use crate::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
 use libloading::Library;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 type AsstHandle = *mut c_void;
@@ -37,6 +38,10 @@ type FnStop = unsafe extern "system" fn(AsstHandle) -> AsstBool;
 type FnConnected = unsafe extern "system" fn(AsstHandle) -> AsstBool;
 type FnGetImage = unsafe extern "system" fn(AsstHandle, *mut c_void, AsstSize) -> AsstSize;
 type FnAsyncScreencap = unsafe extern "system" fn(AsstHandle, AsstBool) -> i32;
+
+/// `AsstLoadResource` is process-global: call it at most once per
+/// (library path, resource directory) pair.
+static LOADED_RESOURCES: OnceLock<Mutex<HashSet<(PathBuf, PathBuf)>>> = OnceLock::new();
 
 /// `AsstInstanceOptionKey::TouchMode`
 const INSTANCE_OPTION_TOUCH_MODE: i32 = 2;
@@ -251,10 +256,19 @@ impl MaaCoreBackend {
             }
         }
         let resource = path_to_cstring(&config.resource_dir)?;
-        let ok = unsafe { (api.asst_load_resource)(resource.as_ptr()) };
-        if ok != 1 {
-            return Err(ToolError::Backend("AsstLoadResource failed".into()));
+        let loaded_key = (config.library_path.clone(), config.resource_dir.clone());
+        let mut loaded = LOADED_RESOURCES
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap();
+        if !loaded.contains(&loaded_key) {
+            let ok = unsafe { (api.asst_load_resource)(resource.as_ptr()) };
+            if ok != 1 {
+                return Err(ToolError::Backend("AsstLoadResource failed".into()));
+            }
+            loaded.insert(loaded_key);
         }
+        drop(loaded);
         let version_ptr = unsafe { (api.asst_get_version)() };
         if version_ptr.is_null() {
             return Err(ToolError::Backend("AsstGetVersion returned null".into()));

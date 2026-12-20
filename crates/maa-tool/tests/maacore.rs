@@ -277,3 +277,54 @@ fn start_failure_ends_the_job_failed() {
     assert_eq!(waited.status.state, JobState::Failed);
     assert_eq!(waited.status.error.as_ref().unwrap().code, "start_failed");
 }
+
+fn copied_mock_library(tag: &str) -> PathBuf {
+    let source = mock_library();
+    let dir = std::env::temp_dir().join(format!("maa-tool-mock-copy-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let destination = dir.join(source.file_name().unwrap());
+    std::fs::copy(source, &destination).unwrap();
+    destination
+}
+
+fn mock_i32(path: &Path, symbol_name: &[u8]) -> i32 {
+    let library = unsafe { libloading::Library::new(path) }.unwrap();
+    unsafe {
+        let function = library
+            .get::<unsafe extern "system" fn() -> i32>(symbol_name)
+            .unwrap();
+        function()
+    }
+}
+
+#[test]
+fn load_resource_is_once_per_process_and_handle_is_reused_for_multiple_jobs() {
+    let path = copied_mock_library("once");
+    let mut config = MaaCoreConfig::new(
+        path.clone(),
+        std::env::temp_dir(),
+        vec![MaaCoreDeviceConfig::new("emu-1", "emulator-5554")],
+    );
+    config.connect_timeout = Duration::from_secs(2);
+    let backend = MaaCoreBackend::load(config.clone()).unwrap();
+    let engine = Engine::new(Arc::new(backend)).unwrap();
+    let device = DeviceId::new("emu-1");
+    engine.connect(&device).unwrap();
+
+    for key in ["once-1", "once-2"] {
+        let submitted = engine
+            .submit(&device, vec![TaskSpec::new("Fight", json!({}))], key)
+            .unwrap();
+        let waited = engine
+            .wait_job(&submitted.job_id, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(waited.status.state, JobState::Succeeded);
+    }
+    assert_eq!(mock_i32(&path, b"mock_load_resource_calls\0"), 1);
+    assert_eq!(mock_i32(&path, b"mock_create_ex_calls\0"), 1);
+
+    // A second backend for the same library+resource does not reload resources.
+    let _second = MaaCoreBackend::load(config).unwrap();
+    assert_eq!(mock_i32(&path, b"mock_load_resource_calls\0"), 1);
+    assert_eq!(mock_i32(&path, b"mock_create_ex_calls\0"), 2);
+}
