@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use maa_mcp::{AccessToken, DEFAULT_BIND, Server, ServerConfig, serve};
+use maa_mcp::{AccessToken, DEFAULT_BIND, PlayCoverLaunchConfig, Server, ServerConfig, serve};
 use maa_tool::{Engine, FakeBackend};
 
 struct Options {
@@ -19,12 +19,13 @@ struct Options {
     audit_log: Option<PathBuf>,
     instance_lock: Option<PathBuf>,
     delay_ms: u64,
+    playcover: Vec<(String, PlayCoverLaunchConfig)>,
 }
 
 fn usage() -> &'static str {
     "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
-                    \x20             [--delay-ms N]\n\
+                    \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
      Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend."
 }
 
@@ -37,6 +38,7 @@ fn parse_args() -> Result<Options, String> {
         audit_log: None,
         instance_lock: None,
         delay_ms: 0,
+        playcover: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -62,6 +64,19 @@ fn parse_args() -> Result<Options, String> {
                 options.delay_ms = value("--delay-ms")?
                     .parse()
                     .map_err(|_| "--delay-ms must be a number".to_string())?
+            }
+            "--playcover" => {
+                let raw = value("--playcover")?;
+                let Some((device, rest)) = raw.split_once('=') else {
+                    return Err("--playcover expects DEVICE=BUNDLE_ID@ADDRESS".into());
+                };
+                let Some((bundle_id, address)) = rest.split_once('@') else {
+                    return Err("--playcover expects DEVICE=BUNDLE_ID@ADDRESS".into());
+                };
+                options.playcover.push((
+                    device.to_string(),
+                    PlayCoverLaunchConfig::new(bundle_id, address),
+                ));
             }
             "--help" | "-h" => return Err(usage().into()),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
@@ -121,12 +136,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let devices: Vec<&str> = options.devices.iter().map(String::as_str).collect();
     let backend = FakeBackend::new(&devices).with_delay(Duration::from_millis(options.delay_ms));
     let engine = Engine::new(Arc::new(backend))?;
-    let config = ServerConfig {
+    let mut config = ServerConfig {
         tokens: options.tokens,
         allowed_origins: options.origins,
         audit_log: options.audit_log,
         ..ServerConfig::default()
     };
+    for (device, launch) in options.playcover {
+        config.playcover_launchers.insert(device, launch);
+    }
     let server = Server::new(engine, config);
     let listener = TcpListener::bind(&options.listen)?;
     eprintln!("maa-mcp listening on http://{}/mcp", options.listen);
