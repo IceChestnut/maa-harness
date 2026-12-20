@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use maa_mcp::{AccessToken, DEFAULT_BIND, PlayCoverLaunchConfig, Server, ServerConfig, serve};
+use maa_mcp::installer::{DEFAULT_CHANNEL, DEFAULT_MANIFEST_BASE, manifest_url, parse_manifest};
+use maa_mcp::{
+    AccessToken, DEFAULT_BIND, HttpClient, InstallPaths, PlayCoverLaunchConfig, Server,
+    ServerConfig, UreqClient, install_manifest, serve, verify_installed,
+};
 use maa_tool::{Engine, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig};
 
 struct Options {
@@ -30,6 +34,7 @@ fn usage() -> &'static str {
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
                     \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
+                    \x20             maa-mcp install|update|verify|status [--root PATH] [--channel CHANNEL] ...\n\
      Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend unless the two --maa-core-* paths are given."
 }
 
@@ -125,7 +130,111 @@ fn acquire_instance_lock(path: &Path) -> std::io::Result<InstanceLock> {
     Ok(InstanceLock(path.to_path_buf()))
 }
 
+fn default_install_root() -> PathBuf {
+    if let Some(root) = std::env::var_os("MAA_MCP_HOME") {
+        return PathBuf::from(root);
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".maa-mcp")
+}
+
+fn run_install_command(command: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut root = default_install_root();
+    let mut channel = DEFAULT_CHANNEL.to_owned();
+    let mut version: Option<String> = None;
+    let mut manifest_base = DEFAULT_MANIFEST_BASE.to_owned();
+    let mut deep = false;
+    let mut include_resource = true;
+    let mut check_only = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| -> Result<String, String> {
+            iter.next()
+                .cloned()
+                .ok_or_else(|| format!("missing value for {name}"))
+        };
+        match arg.as_str() {
+            "--root" => root = PathBuf::from(value("--root").map_err(|e| e.to_string())?),
+            "--channel" => channel = value("--channel").map_err(|e| e.to_string())?,
+            "--version" => version = Some(value("--version").map_err(|e| e.to_string())?),
+            "--manifest-base" => {
+                manifest_base = value("--manifest-base").map_err(|e| e.to_string())?
+            }
+            "--deep" => deep = true,
+            "--no-resource" => include_resource = false,
+            "--check" => check_only = true,
+            other => return Err(format!("unknown argument {other}").into()),
+        }
+    }
+    let paths = InstallPaths::new(root);
+    match command {
+        "install" => {
+            let client = UreqClient::new();
+            let bytes = client.get(&manifest_url(&manifest_base, &channel))?;
+            let manifest = parse_manifest(&bytes)?;
+            if let Some(wanted) = &version
+                && wanted.trim_start_matches('v') != manifest.version.trim_start_matches('v')
+            {
+                return Err(format!(
+                    "version {wanted} is not the current {channel} manifest ({})",
+                    manifest.version
+                )
+                .into());
+            }
+            let record = install_manifest(&paths, &client, &manifest, &channel, include_resource)?;
+            println!("{}", serde_json::to_string_pretty(&record)?);
+        }
+        "update" => {
+            let client = UreqClient::new();
+            let bytes = client.get(&manifest_url(&manifest_base, &channel))?;
+            let manifest = parse_manifest(&bytes)?;
+            let current = paths.read_record().ok();
+            if current.as_ref().is_some_and(|record| {
+                record.version.trim_start_matches('v') == manifest.version.trim_start_matches('v')
+            }) {
+                println!("already up to date: {}", manifest.version);
+            } else if check_only {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "current": current.as_ref().map(|record| record.version.clone()),
+                        "available": manifest.version,
+                    }))?
+                );
+            } else {
+                let record =
+                    install_manifest(&paths, &client, &manifest, &channel, include_resource)?;
+                println!("{}", serde_json::to_string_pretty(&record)?);
+            }
+        }
+        "verify" => {
+            let report = verify_installed(&paths, deep)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !report.ok {
+                std::process::exit(1);
+            }
+        }
+        "status" => match paths.read_record() {
+            Ok(record) => println!("{}", serde_json::to_string_pretty(&record)?),
+            Err(_) => println!(
+                "{}",
+                serde_json::json!({"installed": false, "root": paths.root})
+            ),
+        },
+        other => return Err(format!("unknown install command: {other}").into()),
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let all_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(command) = all_args.first()
+        && matches!(command.as_str(), "install" | "update" | "verify" | "status")
+    {
+        return run_install_command(command, &all_args[1..]);
+    }
     if std::env::args()
         .skip(1)
         .any(|arg| arg == "--help" || arg == "-h")

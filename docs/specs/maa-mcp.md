@@ -11,9 +11,10 @@
 - 2026-12-20：`maa-tool` 的 MaaCore 原生薄封装落地（[ADR-014](../decisions/014-maa-core-ffi.md)）——`MaaCoreBackend` 用 libloading 运行时加载、手写 v6.23.4 C API 子集、`AsstCreateEx` 回调桥、按设备 `AsstHandle`、connect/run/cancel/screenshot，以及 `MaaCoreDeviceConfig::playcover` 预设；6 个 mock 动态库契约测试。尚未接真实 MaaCore / 设备。
 - 2026-12-20：PlayCover 真机只读连通验证通过（MaaCore v6.23.4 真实库）——`MaaCoreBackend` 加载 `libMaaCore.dylib` + resource；`maa_start_game` 4.1s 启动游戏（127.0.0.1:1717 可连）；`maa_connect` → `ready`（PlayToolsController connect 成功，ResolutionInfo 1920×1080）；`maa_screenshot` 返回 1280×720 PNG（869,528 bytes）。补 `AsstAsyncScreencap` 后才取到新截图（此前只读 `AsstGetImage` 缓存 15,654 bytes）。未提交任何真实 job；回调转发未验证。
 - 2026-12-20：PlayCover 真机「启动游戏+登录」验证通过——`maa_start_game` 后 `maa_submit_job` 单个 `StartUp`（client_type=Official）；23.4s 后 `succeeded`，elapsed_ms 26541，28 条回调事件（SubTaskStart 12 / SubTaskCompleted 12 / TaskChainStart + SubTaskExtraInfo + TaskChainCompleted + AllTasksCompleted 各 1）；截图从「罗德岛」标题页进入主界面（1280×720）。未提交 Fight/Copilot 等消耗资源的真实作业。
-- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（146 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
+- 2026-12-20：`crates/maa-mcp/src/installer.rs` 资源安装/更新/校验落地——manifest（api.maa.plus 的 stable/beta/alpha）→按 OS/arch 选资产→多源下载 `.part`→size + 可选 SHA-256→安全解压（拒绝绝对路径/`..`）→`versions/<v>/{lib,resource}` 原子切换，`install.json` 记 version/channel/sha256/installed_at/source/previous；`maa-mcp install|update|verify|status` CLI（`--root`/`--channel`/`--version`/`--manifest-base`/`--deep`/`--no-resource`/`--check`）。7 个本地 fixture 测试；未跑真实网络下载。
+- 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（153 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
-- 尚未实现：资源安装/更新/校验、worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
+- 尚未实现：worker/心跳、资源加载 loading 状态（`maa_get_capabilities` 目前恒为 `ready`）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
 
 ## 目标
 
