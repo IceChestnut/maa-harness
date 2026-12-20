@@ -14,6 +14,7 @@
 - 2026-12-20：`crates/maa-mcp/src/installer.rs` 资源安装/更新/校验落地——manifest（api.maa.plus 的 stable/beta/alpha）→按 OS/arch 选资产→多源下载 `.part`→size + 可选 SHA-256→安全解压（拒绝绝对路径/`..`）→`versions/<v>/{lib,resource}` 原子切换，`install.json` 记 version/channel/sha256/installed_at/source/previous；`maa-mcp install|update|verify|status` CLI（`--root`/`--channel`/`--version`/`--manifest-base`/`--deep`/`--no-resource`/`--check`）。7 个本地 fixture 测试；`maa_get_capabilities.resource_version` 从 `<resource>/version.json` 的 `last_updated` 读取。未跑真实下载。
 - 2026-12-20：M2-02b 失败路径补测——mock 动态库新增 AsstLoadResource 失败、AsstConnect 失败、连接超时、AsstStart 失败，`maa-tool` maacore 测试 9 个（+3）。
 - 2026-12-20：生命周期补齐——`EngineConfig.heartbeat_interval`/`heartbeat_failure_threshold` 启动心跳监控（`Backend::is_connected`，MaaCoreBackend 映射 `AsstConnected`），连续失败 → `DeviceState::Reconnecting`，活跃 job → `unknown`（connection_lost）；worker panic → `DeviceState::Restarting`；`maa-mcp` 启动时 `loading_state=loading` 并在后台加载 MaaCore，完成后 `set_engine` → `ready`（`maa_get_capabilities`/`maa_list_devices` 反映 loading）；+3 tests。
+- 2026-12-20：P8-12 Hermes MCP 冒烟通过（隔离 HERMES_HOME）——`hermes mcp add maa-core --url http://127.0.0.1:18766/mcp` → Connected 44ms、11 tools discovered；`hermes -z` 实际调用 `maa_get_capabilities`（core_version v6.23.4、resource_version 2026-12-09 11:41:06.000、loading ready）、`maa_list_devices`（playcover idle）、`maa_get_device_status`；原 `~/.hermes` 配置未改。
 - 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（160 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - 尚未实现：worker 自动重启（当前只标 `Restarting`，未自动重建 worker）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
@@ -205,6 +206,24 @@ Loading → Idle → Connecting → Ready ⇄ Running
 - **P8-11** 现有 harness 的 113 个测试与 CLI 行为不变（回归基线）。
 - **P8-12** 真实设备（手工，macOS 上 Hermes 冒烟）：`hermes mcp add maa-core --url http://127.0.0.1:<port>/mcp` → 工具发现 → 调用 capabilities/status（有设备时再加只读任务）。Hermes 是 LLM 客户端，只作冒烟，不作确定性验收。
 - **P8-13** 三星/完成证据由客户端从原始事件独立核验；daemon 的 `succeeded` 不授权日常切换。
+
+## P8 验收对照（2026-12-20）
+
+| 编号 | 状态 | 现有证据 / 缺口 |
+| --- | --- | --- |
+| P8-1 | 本地已过 | `cargo test --locked --workspace` 160、clippy、fmt；未跑 GitHub CI |
+| P8-2 | 已过 | `crates/maa-mcp/tests/mcp.rs` HTTP/JSON-RPC 往返 |
+| P8-3 | 已过（unit） | `loading_state_is_visible...`；main 后台 load→set_engine |
+| P8-4 | 部分 | `MaaCoreBackend::load` 一次 load_resource、每设备一 handle；缺加载次数断言 |
+| P8-5 | 已过 | engine `only_one_active_job_per_device` 等 |
+| P8-6 | 已过 | engine `wait_times_out...`、`cancel_job...`；真实 StartUp 23.4s wait |
+| P8-7 | 已过 | `idempotency_key_deduplicates...` |
+| P8-8 | 已过（unit） | `events_are_paginated_by_cursor`；跨会话未单测 |
+| P8-9 | 已过（mock） | `heartbeat_failure_...` ×2、`backend_panic_...`（Restarting） |
+| P8-10 | 已过 | `auth_tokens_scopes...`、`loading_state_and_audit_log...` |
+| P8-11 | 已过 | workspace 160 包含原 113 harness tests |
+| P8-12 | 已过（手工冒烟） | Hermes：11 tool discovery + capabilities/list_devices/device_status |
+| P8-13 | 未验 | 客户端从原始事件核验未做 |
 
 ## 未决事项
 

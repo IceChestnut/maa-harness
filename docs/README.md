@@ -35,7 +35,7 @@
 | P-07f | 进行中 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成 |
 | P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（含 PlayCover `maa_start_game`，依赖 `maa-tool`，可切 MaaCoreBackend）；MaaCore 原生薄封装已落地并完成 PlayCover 只读与 StartUp 真机验证；`maa-mcp` 内建资源安装/更新/校验（installer.rs，本地 fixture 测试）；loading 状态、心跳/重连与 Restarting 已补 |
 
-**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 下一步：做 Hermes MCP 冒烟并补 P8 验收对照表。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 下一步：按 P8 验收对照表补齐缺口（P8-4 加载次数、P8-8 跨会话、P8-13 客户端核验）。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
