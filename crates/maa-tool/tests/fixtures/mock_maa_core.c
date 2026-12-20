@@ -15,6 +15,7 @@ typedef struct MockHandle {
     int connected;
     int next_task_id;
     int slow;
+    int refuse_start;
 } MockHandle;
 
 static char MOCK_VERSION[] = "mock-maacore-6.23.4";
@@ -29,7 +30,11 @@ const char *mock_last_instance_option_value(void) { return g_last_instance_optio
 int32_t mock_load_resource_calls(void) { return g_load_resource_calls; }
 
 uint8_t AsstSetUserDir(const char *path) { (void)path; return 1; }
-uint8_t AsstLoadResource(const char *path) { (void)path; g_load_resource_calls++; return 1; }
+uint8_t AsstLoadResource(const char *path) {
+    g_load_resource_calls++;
+    if (path != NULL && strstr(path, "fail") != NULL) return 0;
+    return 1;
+}
 const char *AsstGetVersion(void) { return MOCK_VERSION; }
 
 void *AsstCreateEx(AsstApiCallback callback, void *custom_arg) {
@@ -40,6 +45,7 @@ void *AsstCreateEx(AsstApiCallback callback, void *custom_arg) {
     handle->connected = 0;
     handle->next_task_id = 0;
     handle->slow = 0;
+    handle->refuse_start = 0;
     return handle;
 }
 
@@ -53,7 +59,9 @@ uint8_t AsstSetInstanceOption(void *handle, int32_t key, const char *value) {
 }
 
 uint8_t AsstConnect(void *handle, const char *adb_path, const char *address, const char *config) {
-    (void)adb_path; (void)address; (void)config;
+    (void)adb_path; (void)config;
+    if (address != NULL && strstr(address, "unreachable") != NULL) return 0;
+    if (address != NULL && strstr(address, "timeout") != NULL) return 1;
     ((MockHandle *)handle)->connected = 1;
     return 1;
 }
@@ -64,6 +72,7 @@ int32_t AsstAppendTask(void *handle, const char *type, const char *params) {
     (void)params;
     MockHandle *h = (MockHandle *)handle;
     if (strstr(type, "Slow") != NULL) h->slow = 1;
+    if (strstr(type, "RefuseStart") != NULL) h->refuse_start = 1;
     h->next_task_id += 1;
     return h->next_task_id;
 }
@@ -76,6 +85,7 @@ static void emit(MockHandle *h, int32_t msg, int32_t task_id) {
 
 uint8_t AsstStart(void *handle) {
     MockHandle *h = (MockHandle *)handle;
+    if (h->refuse_start) return 0;
     if (h->slow) {
         emit(h, 10001, h->next_task_id);
         return 1;

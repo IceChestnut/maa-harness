@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | M2-01 | 已验收 | [V1–V5 合成回放](../tests/copilot.rs)区分普通关三星候选与证据不足，不写游戏状态。[开发分支测试与 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49595595996)通过 |
 | M2-02a | 已验收 | [W1–W5 子进程测试](../tests/worker.rs)和[协议边界测试](../src/worker.rs)通过，[开发分支记录](https://github.com/IceChestnut/maa-harness/actions/runs/49599342054) |
-| M2-02b | 进行中 | 真实库 v6.23.4 加载、资源、PlayCover 连接、截图及单个 StartUp 开始唤醒通过（2026-12-20）；回调转发 28 条已核；真实战斗作业仍受 M2-03 阻塞 |
+| M2-02b | 进行中 | 真实库 v6.23.4 加载、资源、PlayCover 连接、截图及单个 StartUp 开始唤醒通过（2026-12-20）；回调转发 28 条已核；失败路径（缺库/资源加载失败/连接超时/启动失败）mock 覆盖；真实战斗作业仍受 M2-03 阻塞 |
 | M2-03 | 受阻 | 固定版本的 Copilot 具备可验证的禁碎石保障，补充真实回调样本 |
 | M2-04a | 已验收 | [C1–C5 临时文件测试](../src/switch.rs)与[回滚续跑测试](../tests/switch.rs)通过，演练确认回滚后无需重打 |
 | M2-04b | 待办 | 明确真实配置归属、实际生效的任务、代理与导航条件 |

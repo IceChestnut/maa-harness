@@ -217,3 +217,63 @@ fn load_reports_a_missing_library_as_a_backend_error() {
         Err(maa_tool::ToolError::Backend(_))
     ));
 }
+
+#[test]
+fn load_reports_resource_load_failure_as_a_backend_error() {
+    let mut bad_resource = config();
+    bad_resource.resource_dir = PathBuf::from("/tmp/maa-tool-fail-resource");
+    match MaaCoreBackend::load(bad_resource) {
+        Err(maa_tool::ToolError::Backend(message)) => {
+            assert!(message.contains("AsstLoadResource"), "{message}")
+        }
+        Err(other) => panic!("expected Backend error, got {other:?}"),
+        Ok(_) => panic!("expected Backend error, got Ok"),
+    }
+}
+
+#[test]
+fn connect_failure_and_timeout_are_backend_errors() {
+    let mut unreachable = config();
+    unreachable.devices[0].address = "unreachable".into();
+    let backend = MaaCoreBackend::load(unreachable).unwrap();
+    let engine = Engine::new(Arc::new(backend)).unwrap();
+    let device = DeviceId::new("emu-1");
+    assert!(matches!(
+        engine.connect(&device).unwrap_err(),
+        maa_tool::ToolError::Backend(_)
+    ));
+    assert_eq!(
+        engine.device_status(&device).unwrap().state,
+        DeviceState::Disconnected
+    );
+
+    let mut timeout = config();
+    timeout.devices[0].address = "timeout".into();
+    timeout.connect_timeout = Duration::from_millis(20);
+    let backend = MaaCoreBackend::load(timeout).unwrap();
+    let engine = Engine::new(Arc::new(backend)).unwrap();
+    let error = engine.connect(&device).unwrap_err();
+    assert!(
+        matches!(error, maa_tool::ToolError::Backend(message) if message.contains("timed out"))
+    );
+}
+
+#[test]
+fn start_failure_ends_the_job_failed() {
+    let mut config = config();
+    config.task_types.push("RefuseStart".into());
+    let (engine, device) = engine_for_backend(config);
+    engine.connect(&device).unwrap();
+    let submitted = engine
+        .submit(
+            &device,
+            vec![TaskSpec::new("RefuseStart", json!({}))],
+            "refuse",
+        )
+        .unwrap();
+    let waited = engine
+        .wait_job(&submitted.job_id, Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(waited.status.state, JobState::Failed);
+    assert_eq!(waited.status.error.as_ref().unwrap().code, "start_failed");
+}
