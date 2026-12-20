@@ -95,7 +95,8 @@ maa-mcp ◄── MCP ── maa-harness（仅当 harness 作为 daemon 客户�
 
 - `connection.preset = "PlayCover"`：不需要 `adb_path`（留空），`address` 为 PlayTools 地址（默认 `127.0.0.1:1717`，以 PlayCover 标题栏显示为准且必须可配置），`config` 用 macOS 默认的 `CompatMac`。
 - 选中该预设时自动派生出 `instance_options.touch_mode = MacPlayTools` 和 `resource.platform_diff_resource = iOS`（加载 iOS 平台差异资源），无需用户手填。
-- 可选自动启动（仿 maa-cli 的 PlayCoverApp，由 maa-mcp 适配层做；MaaCore 的 `PlayToolsController::start_game` 是 no-op）：用 `client_type` 的 bundle id 打开 `~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app`，失败则 `open -b <bundle_id>`，并轮询 `address` 直到 TCP 可连接。普通 ADB 控制器的 `StartUp` 任务在 `start_game_enabled=true` 时由 MaaCore 自己经 ADB 启动客户端。
+- 启动游戏是 **maa-mcp 的设备能力**，不在 MaaCore（`PlayToolsController::start_game` 是 no-op）：提供 `maa_start_game(device_id)` 工具，按服务端 profile 的 launcher=playcover / bundle_id / address 执行——先探 PlayTools TCP（已监听返回 `already_running`），否则用 `open -a ~/Library/Containers/io.playcover.PlayCover/Applications/<bundle_id>.app` 打开，失败退回 `open -b <bundle_id>`，每 500ms 轮询 `address` 直到 TCP 可连或超时（`START_FAILED`）。客户端不能传路径或 bundle id。
+- `maa_start_game` 需要变更 scope，与 per-device command lock 串行，有活跃 job 时拒绝；`maa_connect` 在 PlayCover profile 下可像 maa-cli 的 `start_app` 一样先调用同一实现（`start_if_needed`）。普通 ADB 控制器的 `StartUp` 任务在 `start_game_enabled=true` 时仍由 MaaCore 自己经 ADB 启动客户端。
 - PlayCover 不经过 ADB；`maa_list_devices` 列出的是 profile 的 `device_id`。
 
 ## 设备状态机与独占
@@ -151,6 +152,7 @@ Loading → Idle → Connecting → Ready ⇄ Running
 | `maa_list_devices` | — | `device_id`、状态、租约/job、`last_heartbeat` | — |
 | `maa_get_device_status` | `device_id` | 状态、租约、心跳、当前 job | `NOT_FOUND` |
 | `maa_connect` | `device_id` | 连接状态 | `NOT_FOUND`、连接失败 |
+| `maa_start_game` | `device_id` | 启动状态（`started` / `already_running` / `starting`） | `NOT_FOUND`、`START_FAILED` |
 | `maa_submit_job` | `device_id`、`tasks[]`、`idempotency_key` | `job_id`、`state`、`created_at` | `DEVICE_BUSY`、`INVALID_PARAMS`、`NOT_CONNECTED` |
 | `maa_get_job` | `job_id` | `JobStatus` | `JOB_NOT_FOUND` |
 | `maa_wait_job` | `job_id`、`timeout_ms` | 终态或 `running` + `timed_out` | `JOB_NOT_FOUND` |
