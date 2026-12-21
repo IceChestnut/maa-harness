@@ -267,9 +267,35 @@ fn admin_audit_log_and_redacted_config() {
         audit_log: Some(audit_path.clone()),
         ..ServerConfig::default()
     });
-    let session = mcp_initialize(&server);
-    mcp_call(&server, &session, "maa_get_capabilities", json!({}));
-    mcp_call(&server, &session, "maa_list_devices", json!({}));
+    let init = post_mcp(
+        &server,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        &[("Authorization", "Bearer write-secret")],
+    );
+    assert_eq!(init.status, 200);
+    let session = init
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("Mcp-Session-Id"))
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    for tool in ["maa_get_capabilities", "maa_list_devices"] {
+        let resp = post_mcp(
+            &server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": {}}
+            }),
+            &[
+                ("Authorization", "Bearer write-secret"),
+                ("Mcp-Session-Id", &session),
+                ("MCP-Protocol-Version", "2025-03-26"),
+            ],
+        );
+        assert_eq!(resp.status, 200);
+    }
 
     let config_resp = req(
         &server,
