@@ -33,3 +33,37 @@
 ## 原始文件（.work/m2-03-validation/，未入库）
 
 `audit.jsonl` · `daemon.log` · `mcpclient.py` · `playtools_touch.py` · `job-{3,4,5,6}-*.json` · `screen-*.png` · `copilot-1-7/31701`（PRTS）等。
+
+## 2026-12-21 17:20–17:50 · `copilot_list` 单元素重采：三星候选与理智不足
+
+`git pull` 到 `03e662a`、重建 `maa-mcp` 后，重新用 `--allow-copilot` 受控验证；MaaCore/resource 同前。
+
+| 步骤 | 结果 |
+| --- | --- |
+| `maa_start_game` + `maa_connect` | started 5.2s → `playtools_reachable=true` → ready；截图标题页 |
+| job-1 `StartUp` | succeeded 20346ms；标题页 → 主界面，理智 29/210、至纯源石 87 |
+| job-2 `Fight` 1-7 ×1 | succeeded 110191ms；回到 1-7 关卡界面，「代理指挥」自动勾上 |
+| PlayTools 触摸 (1150,590) | 「代理指挥」复选框变空框（截图确认） |
+| job-3 `Copilot` 单元素 `copilot_list`（id 31701, `formation:true`, `use_sanity_potion:false`, `stone:0`） | **succeeded 109942ms，92 events** |
+| job-4 `Fight` 1-7 ×3 | succeeded 281956ms；理智 2/210（<5） |
+| PlayTools 触摸 (1150,590) | 再次关掉「代理指挥」 |
+| job-5 `Copilot` 同参数（理智不足） | **failed `task_chain_error` 22926ms，13 events** |
+
+### job-3（三星候选）
+
+- 事件 seq：1 `TaskChainStart` → 3 `SubTaskExtraInfo`（`what=CopilotListLoadTaskFileSuccess`，`details.stage_name=main_01-07`、`details.file_name=.../copilot-1-7/prts-31701.json`）→ 80 `SubTaskCompleted`（`details.task=StageDrops-Stars-3`，score 0.993526）→ 91 `TaskChainCompleted` → 92 `AllTasksCompleted`（单个尾部，兼容）。
+- `maa_harness::copilot::verify_job_events("playcover", 3, "main_01-07", <file_name>, &events)` → `{"evidence":"candidate_3star","reason":"matched_sequence"}`（`is_ignorable_noise` 修复后，见下）。
+- **真实回调噪声**（`verify_job_events` 原实现会在两处 Err/Unconfirmed，已修）：seq 4 `SubTaskError` 的 `first=["NotUsePrts"]`（`MultiCopilotTaskPlugin.cpp:67` 的 `set_ignore_error(true)` 探针，正常流程必发）；seq 48–49 `SubTaskStart/Completed` 的 `taskid:0`（`BattleQuickFormationSkill-SwipeToTheDown`）。`src/copilot.rs` 的 `is_ignorable_noise` 只跳过这两类已知噪声；新增 `tests/copilot.rs::p8_13_verify_job_events_tolerates_real_maacore_noise`，`cargo test --test copilot` 8 passed。
+- job-4 的 129 events、job-1(18)/job-2(81) 无任何 `StoneConfirm`/`UseStone`/「石」事件。
+
+### job-5（理智不足）
+
+- 13 events：1 TaskChainStart → 2 SubTaskStart MultiCopilotTask → 3 CopilotListLoadTaskFileSuccess → 4 SubTaskError(NotUsePrts) → 6–7 BattleStartPre（点「开始行动」）→ 8–9 BattleFormationTask → 10–11 BattleStartAll → **12 SubTaskError BattleStartAll → 13 TaskChainError**，state failed。
+- 全部事件中 **没有任何 `StoneConfirm`/`UseStone` 的 `SubTaskStart`**（0 条）；截图 `screen-after-lowsanity.png`（1280×720）是「使用药剂恢复 / 使用至纯源石恢复」弹窗（“是否花费以上理智合剂提升 80 理智？”），**未被确认**；随后用 PlayTools 触摸 (775,530) 点 X 关闭（截图确认回到 1-7 关卡页）。
+- 源石数不变：17:27 主界面截图 87（右上）、17:49 回主界面截图仍 87（`crop-startup-topright.png` / `crop-after-home-topright.png`）。
+
+### 结论
+
+本轮补采到「三星候选」与「理智不足」两类真实样本；**未采**「非三星」「中断」。`verify_job_events` 已兼容真实回调噪声（见上）。`allow_copilot` 默认门禁**暂不放开**：仍需补齐另外两类样本后再更新 m2-maacore 的 M2-03 证据与解禁。
+
+原始文件（`.work/admin-validation/`）：`handoff-copilot-events.json`、`handoff-copilot-lowsanity-events.json`、`verify-job-3.json`、`screen-after-lowsanity.png` 等。`job-1..job-5` 的提交/终态分别见 `handoff-*-submit.json` / `handoff-*-final.json`。

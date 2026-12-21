@@ -225,7 +225,7 @@ Loading → Idle → Connecting → Ready ⇄ Running
 | P8-10 | 已过 | `auth_tokens_scopes...`、`loading_state_and_audit_log...` |
 | P8-11 | 已过 | workspace 160 包含原 113 harness tests |
 | P8-12 | 已过（手工冒烟） | Hermes：11 tool discovery + capabilities/list_devices/device_status |
-| P8-13 | 已补适配（待 CI） | `copilot::verify_job_events` 已实现并补充 `tests/copilot.rs` 测试（兼容单个尾部 `AllTasksCompleted`，拒绝无三星证据的 `succeeded` job） |
+| P8-13 | 已通过（Mac 实机） | `copilot::verify_job_events` 已实现并补充 `tests/copilot.rs` 测试（兼容单个尾部 `AllTasksCompleted`，拒绝无三星证据的 `succeeded` job）；2026-12-21 真实 `copilot_list` 92 events → `candidate_3star`，并已跳过真实回调的 `NotUsePrts` SubTaskError 与 `taskid:0` 噪声（`is_ignorable_noise`，见 [m2-03-validation.md](m2-03-validation.md)） |
 
 ## 未决事项
 

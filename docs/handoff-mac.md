@@ -37,11 +37,13 @@ maa-mcp \
 ```
 
 验收检查项：
-- [ ] `GET http://127.0.0.1:8765/healthz` 免鉴权返回 `200`，`loading_state` 从 `loading` 变为 `ready`。
-- [ ] 浏览器打开 `http://127.0.0.1:8765/admin/`，填入 `<READ_TOKEN>` 后能看到总览、设备（含 `playtools_reachable`）、任务/事件、安装状态、脱敏配置。
-- [ ] 点击「抓取」实时截图（`/admin/devices/playcover/screenshot`）能正常显示游戏画面（非黑图）。
-- [ ] `asst.log` tail（`/admin/logs/maacore?lines=120`）和 Daemon 日志、审计日志均正常显示且 `$HOME` 已脱敏。
-- [ ] 权限隔离：用 `<READ_TOKEN>` 调 `POST /admin/devices/playcover/connect` 返回 `403`；用 `<WRITE_TOKEN>` 可正常执行。
+- [x] `GET http://127.0.0.1:8765/healthz` 免鉴权返回 `200`，`loading_state` 从 `loading` 变为 `ready`。（2026-12-21 已通过）
+- [x] 浏览器打开 `http://127.0.0.1:8765/admin/`，填入 `<READ_TOKEN>` 后能看到总览、设备（含 `playtools_reachable`）、任务/事件、安装状态、脱敏配置。
+- [x] 点击「抓取」实时截图（`/admin/devices/playcover/screenshot`）能正常显示游戏画面（非黑图）。
+- [x] `asst.log` tail（`/admin/logs/maacore?lines=120`）和 Daemon 日志、审计日志均正常显示且 `$HOME` 已脱敏。
+- [x] 权限隔离：用 `<READ_TOKEN>` 调 `POST /admin/devices/playcover/connect` 返回 `403`；用 `<WRITE_TOKEN>` 可正常执行。
+
+2026-12-21 实机验收记录见 [docs/specs/maa-mcp-admin-validation.md](specs/maa-mcp-admin-validation.md)。
 
 ---
 
@@ -63,9 +65,9 @@ maa-mcp \
    }
    ```
 3. **核验原始事件**：从 `maa_get_job_events` 拉取全部事件，保存 JSON 并用 `maa_harness::copilot::verify_job_events` 核验：
-   - [ ] 确认出现有序序列：`TaskChainStart` → `CopilotListLoadTaskFileSuccess` → `SubTaskCompleted (StageDrops-Stars-3)` → `TaskChainCompleted`（可选单个尾部 `AllTasksCompleted`）。
-   - [ ] 刷到理智不足（`<5`）后以 `stone: 0` 再跑一次 Copilot：确认无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石数量不变，弹窗未被确认。
-   - [ ] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。
+   - [x] 确认出现有序序列：`TaskChainStart` → `CopilotListLoadTaskFileSuccess` → `SubTaskCompleted (StageDrops-Stars-3)` → `TaskChainCompleted`（可选单个尾部 `AllTasksCompleted`）。（2026-12-21 job-3，`verify_job_events` → `candidate_3star`）
+   - [x] 刷到理智不足（`<5`）后以 `stone: 0` 再跑一次 Copilot：确认无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石数量不变，弹窗未被确认。（2026-12-21 job-5，理智 2/210）
+   - [x] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。（本轮仅补齐两类样本：非三星/中断待采，默认门禁保持关闭）
 
 ---
 
@@ -73,8 +75,8 @@ maa-mcp \
 
 不要盲猜 schema，直接在 Mac 上提交两次无副作用只读任务并保存原始 `maa_get_job_events` 输出：
 
-- [ ] `{"type": "Depot", "params": {}}` → 保存含 `SubTaskExtraInfo` 的完整 JSON 样本（用于解析权威材料库存，喂给 `P-06` 与 `P-09` 干员材料达标提醒）。
-- [ ] `{"type": "OperBox", "params": {}}` → 保存完整 JSON 样本（用于对接 `M2-05a` 干员练度与作业匹配）。
+- [x] `{"type": "Depot", "params": {}}` → 保存含 `SubTaskExtraInfo` 的完整 JSON 样本（2026-12-21 job-6：37 events，7 × `DepotInfo`，`done=true` 为完整 90-key 表；见 [real-callback-samples.md](specs/real-callback-samples.md)）。
+- [x] `{"type": "OperBox", "params": {}}` → 保存完整 JSON 样本（2026-12-21 job-7：139 events，41 × `OperBoxInfo`，`all_opers` 473 / `own_opers` 429；见 [real-callback-samples.md](specs/real-callback-samples.md)）。
 
 ---
 

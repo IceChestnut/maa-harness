@@ -179,6 +179,9 @@ pub fn verify_job_events(
             .get("payload")
             .cloned()
             .ok_or("回调缺少有效的 payload")?;
+        if is_ignorable_noise(&kind, &payload_value) {
+            continue;
+        }
         let payload: Payload = serde_json::from_value(payload_value)?;
         if payload.taskid == 0 || payload.taskchain.trim().is_empty() {
             return Err("回调缺少有效的身份信息".into());
@@ -199,6 +202,27 @@ pub fn verify_job_events(
         },
         events,
     }))
+}
+
+/// Drop the benign noise MaaCore emits during a successful `copilot_list` run.
+///
+/// - `MultiCopilotTaskPlugin` runs a `NotUsePrts` ProcessTask probe with
+///   `set_ignore_error(true)`; it reports `SubTaskError` in every normal run.
+/// - Helper subtasks can report `taskid: 0` (observed for
+///   `BattleQuickFormationSkill-SwipeToTheDown`).
+///
+/// Neither carries evidence for the three-star sequence, so skip them instead
+/// of treating the whole record as invalid.
+fn is_ignorable_noise(kind: &str, payload: &serde_json::Value) -> bool {
+    if kind == "SubTaskError"
+        && payload
+            .get("first")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|first| first.iter().any(|v| v.as_str() == Some("NotUsePrts")))
+    {
+        return true;
+    }
+    payload.get("taskid").and_then(serde_json::Value::as_u64) == Some(0)
 }
 
 fn inspect(record: Recording) -> Report {

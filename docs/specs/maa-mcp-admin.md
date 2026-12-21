@@ -1,6 +1,6 @@
 # P-08a · `maa-mcp` HTTP 管理与诊断端点（设计稿）
 
-**第一至三阶段及内嵌 HTML 控制台均已实现** · 2026-12-21 · 正在提交推送触发 GitHub CI 验证。
+**第一至三阶段及内嵌 HTML 控制台均已实现** · 2026-12-21 · Rust CI 全绿，[Mac 实机验收记录](maa-mcp-admin-validation.md) 通过。
 
 ## 目标与定位
 
@@ -73,4 +73,5 @@
 - [x] `ADM-7`：`/admin/logs/audit` 支持未配置、空文件、多条 JSONL 倒序分页及 `limit`/`offset`（代码与测试已写，待 CI 运行）。
 - [x] `ADM-8`：`/admin/config` 返回脱敏配置且绝不包含任何 token 明文（代码与测试已写，待 CI 运行）。
 - [x] 鉴权矩阵：`admin_token` 正确放行；错误 token / 普通 MCP token 访问 `/admin/*` 返回 `401`；未配置 `admin_token` 但配置了 MCP `tokens` 时访问 `/admin/*` 返回 `401`；均未配置时允许（代码与测试已写，待 CI 运行）。
-- [ ] 在联网环境 / GitHub CI 通过 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
+- [x] 在联网环境 / GitHub CI 通过 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
+- [x] 2026-12-21 Mac 实机验收通过：`/healthz`、`/admin/` 面板、实时截图、三类日志与 `$HOME` 脱敏、读写 token 隔离（见 [maa-mcp-admin-validation.md](maa-mcp-admin-validation.md)）。

@@ -163,6 +163,74 @@ fn p8_13_verify_job_events_accepts_single_trailing_all_tasks_completed() {
 }
 
 #[test]
+fn p8_13_verify_job_events_tolerates_real_maacore_noise() {
+    let mut events: Vec<Value> = sample()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| {
+            json!({
+                "seq": idx + 1,
+                "at_ms": 1000 + idx,
+                "kind": e["kind"],
+                "task_id": e["payload"]["taskid"],
+                "payload": e["payload"],
+            })
+        })
+        .collect();
+    // Real `copilot_list` runs emit an ignored `NotUsePrts` ProcessTask probe
+    // error, then task-id-less formation subtask events. Both are noise.
+    events.insert(
+        2,
+        json!({
+            "seq": 3, "at_ms": 1500, "kind": "SubTaskError", "task_id": 17,
+            "payload": {
+                "class": "asst::ProcessTask", "details": {}, "first": ["NotUsePrts"],
+                "pre_task": "", "subtask": "ProcessTask", "taskchain": "Copilot",
+                "taskid": 17, "uuid": "com.hypergryph.arknights"
+            }
+        }),
+    );
+    events.insert(
+        3,
+        json!({
+            "seq": 4, "at_ms": 1600, "kind": "SubTaskStart", "task_id": 0,
+            "payload": {
+                "class": "asst::ProcessTask",
+                "details": {"task": "BattleQuickFormationSkill-SwipeToTheDown"},
+                "first": ["BattleQuickFormationSkill-SwipeToTheDown"],
+                "subtask": "ProcessTask", "taskchain": "Copilot", "taskid": 0,
+                "uuid": "com.hypergryph.arknights"
+            }
+        }),
+    );
+    events.insert(
+        4,
+        json!({
+            "seq": 5, "at_ms": 1700, "kind": "SubTaskCompleted", "task_id": 0,
+            "payload": {
+                "class": "asst::ProcessTask",
+                "details": {"task": "BattleQuickFormationSkill-SwipeToTheDown"},
+                "first": ["BattleQuickFormationSkill-SwipeToTheDown"],
+                "subtask": "ProcessTask", "taskchain": "Copilot", "taskid": 0,
+                "uuid": "com.hypergryph.arknights"
+            }
+        }),
+    );
+    let exp = sample()["expected"].clone();
+    let report = maa_harness::copilot::verify_job_events(
+        "playcover",
+        exp["task_id"].as_u64().unwrap() as u32,
+        exp["stage_name"].as_str().unwrap(),
+        exp["file_name"].as_str().unwrap(),
+        &events,
+    )
+    .unwrap();
+    assert!(report.evidence == maa_harness::copilot::Evidence::Candidate);
+}
+
+#[test]
 fn p8_13_verify_job_events_rejects_succeeded_without_stars_and_extra_events() {
     let exp = sample()["expected"].clone();
     let missing_events: Vec<Value> = serde_json::from_str::<Value>(MISSING).unwrap()["events"]

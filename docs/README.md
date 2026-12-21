@@ -21,7 +21,7 @@
 | M2-01 | 已验收 | [V1–V5 合成回放](../tests/copilot.rs)区分普通关三星候选与证据不足，不写游戏状态。[开发分支测试与 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49595595996)通过 |
 | M2-02a | 已验收 | [W1–W5 子进程测试](../tests/worker.rs)和[协议边界测试](../src/worker.rs)通过，[开发分支记录](https://github.com/IceChestnut/maa-harness/actions/runs/49599342054) |
 | M2-02b | 进行中 | 真实库 v6.23.4 加载、资源、PlayCover 连接、截图及单个 StartUp 开始唤醒通过（2026-12-20）；回调转发 28 条已核；失败路径（缺库/资源加载失败/连接超时/启动失败）mock 覆盖；真实 Copilot 作业仍受 M2-03 门禁阻塞；普通日常链路可独立验证 |
-| M2-03 | 进行中 | 固定版本的 Copilot 具备可验证的禁碎石保障，补充真实回调样本；[禁碎石可达性审计](specs/m2-03-stone-audit.md) 与 maa-mcp 输入闸门已落地；[实机验证记录](specs/m2-03-validation.md)：2026-12-21 首次 Copilot 1-7 跑通，待用 `copilot_list` 重采三星证据 |
+| M2-03 | 进行中 | 固定版本的 Copilot 具备可验证的禁碎石保障，补充真实回调样本；[禁碎石可达性审计](specs/m2-03-stone-audit.md) 与 maa-mcp 输入闸门已落地；[实机验证记录](specs/m2-03-validation.md)：2026-12-21 `copilot_list` 单元素重采三星候选（`verify_job_events` → `candidate_3star`）与理智不足样本通过（无 StoneConfirm、源石 87 不变、弹窗未确认）；非三星/中断样本待采，默认门禁未放开 |
 | M2-04a | 已验收 | [C1–C5 临时文件测试](../src/switch.rs)与[回滚续跑测试](../tests/switch.rs)通过，演练确认回滚后无需重打 |
 | M2-04b | 待办 | 明确真实配置归属、实际生效的任务、代理与导航条件 |
 | M2-05a | 已验收 | [B1–B7](specs/m2-box.md) 覆盖整队匹配、排序、历史排除和单人养成试算。[343 种组合](../tests/matching.rs)与穷举结果一致，[修改练度](../tests/box_report.rs)后新增作业与报告一致 |
@@ -34,10 +34,10 @@
 | P-07e | 已验收 | [E1–E7](specs/wake.md) 覆盖理智、基建、固定时刻兜底、跨午夜与信息时效。[4,320 种窗口投影对照](../src/timeline/wake.rs)与[回放一致性验证](../tests/wake_cli.rs)通过 |
 | P-07f | 已验收 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成。[10 项评测测试](../tests/evaluation.rs)通过（`aff1e36` CI 测试全绿） |
 | P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（含 PlayCover `maa_start_game`，依赖 `maa-tool`，可切 MaaCoreBackend）；MaaCore 原生薄封装已落地并完成 PlayCover 只读与 StartUp 真机验证；`maa-mcp` 内建资源安装/更新/校验（installer.rs，本地 fixture 测试）；loading 状态、心跳/重连与 Restarting 已补 |
-| P-08a | 进行中 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现，待 CI 与 Mac 实机核验 |
+| P-08a | 已验收 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现；[Mac 实机验收记录](specs/maa-mcp-admin-validation.md) 通过，Rust CI 全绿 |
 | P-09 | 已验收（离线） | [活动与周期任务规则](specs/activity-rules.md)：[规则模型](../src/rules.rs)、[静默循环检测](../src/stall.rs)、[企鹅物流快照排序](../src/penguin.rs) 与 [8 项确定性测试](../tests/rules.rs) 已落地；待 Mac 采样 `Depot`/`OperBox`/`StageDrops` 对接真实数据 |
 
-**下一步** `main`（`644c8e9`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) 推进：① Mac 验收 `/admin/` 控制台、实时截图与 `asst.log` tail；② `M2-03` 单元素 `copilot_list` 重采三星与理智不足样本并用 `verify_job_events` 核验；③ 采样只读 `Depot`/`OperBox` 与 `StageDrops` 真实回调。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** `main`（`03e662a`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) 推进：① ~~Mac 验收 `/admin/` 控制台、实时截图与 `asst.log` tail~~（[已通过](specs/maa-mcp-admin-validation.md)）；② `M2-03` 单元素 `copilot_list` 重采三星与理智不足样本并已用 `verify_job_events` 核验（[记录](specs/m2-03-validation.md)），非三星/中断样本待采；③ 采样只读 `Depot`/`OperBox` 与 `StageDrops` 真实回调。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
