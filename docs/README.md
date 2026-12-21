@@ -37,7 +37,7 @@
 | P-08a | 进行中 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现，待 CI 与 Mac 实机核验 |
 | P-09 | 已验收（离线） | [活动与周期任务规则](specs/activity-rules.md)：[规则模型](../src/rules.rs)、[静默循环检测](../src/stall.rs)、[企鹅物流快照排序](../src/penguin.rs) 与 [8 项确定性测试](../tests/rules.rs) 已落地；待 Mac 采样 `Depot`/`OperBox`/`StageDrops` 对接真实数据 |
 
-**下一步** 按 [Mac 真机验证与收尾交接文档](handoff-mac.md) 推进：① 联网升级 `zip >= 9.0.5` 修复 `cargo audit`；② Mac 验收 `/admin/` 控制台、实时截图与 `asst.log` tail；③ `M2-03` 单元素 `copilot_list` 重采三星与理智不足样本并用 `verify_job_events` 核验；④ 采样只读 `Depot`/`OperBox` 与 `StageDrops` 真实回调。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** `main`（`644c8e9`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) 推进：① Mac 验收 `/admin/` 控制台、实时截图与 `asst.log` tail；② `M2-03` 单元素 `copilot_list` 重采三星与理智不足样本并用 `verify_job_events` 核验；③ 采样只读 `Depot`/`OperBox` 与 `StageDrops` 真实回调。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 

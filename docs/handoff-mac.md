@@ -12,18 +12,9 @@
 
 ---
 
-## 2. 第一步：消除 `cargo audit` 红灯（联网环境）
+## 2. 第一步：消除 `cargo audit` 红灯（✅ 已完成）
 
-当前 `main` 的 `Rust CI` 中 `fmt`、`clippy` 与全量测试均已通过，唯一阻塞是 `crates/maa-mcp/Cargo.toml` 锁定的 `zip 2.6.1` 触发 6 条漏洞告警（`RUSTSEC-2026-0367/0368/0369/0429/0545/0548`）。
-
-```bash
-git pull origin main
-# 将 crates/maa-mcp/Cargo.toml 中 zip 版本升至 "9"（至少 >=9.0.5）
-cargo update -p zip
-cargo test --locked --workspace
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo audit
-```
+`crates/maa-mcp/Cargo.toml` 已升级至 `zip = "9"`（并适配 `entry.name()` 返回 `Result`），`main`（`644c8e9`）的 **`Rust CI`（run `50760273162`）已全绿通过**：`fmt`、`clippy`、全量测试、`cargo audit` 及 `windows-x64` / `macos-x64` / `macos-arm64` 打包与校验和全部成功。Mac 端直接 `git pull origin main` 即可开始真机验收。
 
 ---
 
