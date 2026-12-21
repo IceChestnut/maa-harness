@@ -28,4 +28,4 @@
 ## 影响
 
 - 新增一个依赖 `libloading`；`maa-tool` 仍不含 MCP/HTTP 与 harness 策略。
-- 当前只有 mock 动态库验证；真实 MaaCore 库与真实设备尚未接入/验收，真实作业入口仍受 M2-03 禁碎石阻塞。
+- 真实 MaaCore 库已接入并通过 PlayCover 只读与 StartUp 验证；只有 Copilot 任务受 M2-03 门禁阻塞，普通日常链路可独立验证。

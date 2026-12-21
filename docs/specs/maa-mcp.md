@@ -230,7 +230,7 @@ Loading → Idle → Connecting → Ready ⇄ Running
 ## 未决事项
 
 - MaaCore 版本与资源钉法（仓库调研为 v6.23.4）：由 `maa-mcp` 内建安装/更新/校验（见「MaaCore 安装、更新与校验」）；默认通道与版本待定。
-- 设备/模拟器来源与真实设备验收：本机使用 maa-cli 的 PlayCover 预设（见「设备 profile 与 PlayCover」）；真实设备验收仍受 M2-03 阻塞。
+- 设备/模拟器来源与真实设备验收：本机使用 maa-cli 的 PlayCover 预设（见「设备 profile 与 PlayCover」）；只有 Copilot 任务受 M2-03 门禁阻塞，普通日常链路（StartUp/Recruit/Infrast/Mall/Award）可独立验证，见 [daily-flow-validation.md](daily-flow-validation.md)。
 - `maa-tool` 的 FFI 方案：已选**自写薄封装**（[ADR-014](../decisions/014-maa-core-ffi.md)），不复用 maa-cli 的 Rust 绑定（AGPL-3.0-only）。
 - token 分发、默认端口、job/事件保留期、`wait_job` 默认/上限、最长 job 时长等默认值。
 - harness 接入真实执行的方式（MCP 客户端 vs 内嵌 `maa-tool`）与时间。
