@@ -10,7 +10,7 @@
 
 use crate::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Complete material inventory snapshot from a `Depot` task (`done: true`).
@@ -28,6 +28,18 @@ impl DepotSnapshot {
             .iter()
             .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
             .map(|(k, v)| (k.clone(), *v))
+            .collect()
+    }
+
+    /// Map numeric material counts to `reserves` inventory keys using an optional
+    /// `item_id -> display_name` table (unknown IDs keep their raw ID string).
+    pub fn to_inventory(&self, id_to_name: &BTreeMap<String, String>) -> BTreeMap<String, u32> {
+        self.material_items()
+            .into_iter()
+            .map(|(id, count)| {
+                let key = id_to_name.get(&id).cloned().unwrap_or(id);
+                (key, count)
+            })
             .collect()
     }
 }
@@ -70,6 +82,56 @@ impl OperBoxSnapshot {
             .iter()
             .any(|op| op.rarity == 1 && op.potential < 6);
         unowned_1star || unmaxed_owned
+    }
+
+    /// Convert to the `operators` array shape accepted by `matching` / `reserves`.
+    ///
+    /// - Real `OperBoxInfo` contains duplicate display names (e.g. Amiya's 3 class
+    ///   forms and Integrated Strategies reserve operators). Since `matching` keys
+    ///   by `name`, duplicates are collapsed deterministically (preferring owned
+    ///   entries, then highest `(elite, level)`).
+    /// - `OperBoxInfo` does not carry skill mastery or module levels, so those maps
+    ///   are intentionally left omitted (`matching` then reports them as `unknown`).
+    pub fn to_matching_operators(&self) -> Vec<Value> {
+        let owned_by_id: BTreeMap<&str, &OwnedOperator> = self
+            .own_opers
+            .iter()
+            .map(|op| (op.id.as_str(), op))
+            .collect();
+        let mut by_name: BTreeMap<&str, ((bool, u8, u8), Value)> = BTreeMap::new();
+        for op in &self.all_opers {
+            let owned = if op.own {
+                owned_by_id.get(op.id.as_str()).copied()
+            } else {
+                None
+            };
+            let elite = owned.filter(|o| o.elite <= 2).map(|o| o.elite);
+            let level = owned
+                .filter(|_| elite.is_some())
+                .filter(|o| (1..=90).contains(&o.level))
+                .map(|o| o.level);
+            let score = (op.own, elite.unwrap_or(0), level.unwrap_or(0));
+
+            let mut obj = json!({
+                "name": op.name,
+                "owned": op.own,
+                "rarity": op.rarity,
+            });
+            if let Some(e) = elite {
+                obj["elite"] = json!(e);
+                if let Some(l) = level {
+                    obj["level"] = json!(l);
+                }
+            }
+
+            match by_name.get(op.name.as_str()) {
+                Some((prev_score, _)) if *prev_score >= score => {}
+                _ => {
+                    by_name.insert(op.name.as_str(), (score, obj));
+                }
+            }
+        }
+        by_name.into_values().map(|(_, obj)| obj).collect()
     }
 }
 

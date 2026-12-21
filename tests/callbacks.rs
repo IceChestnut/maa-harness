@@ -1,5 +1,9 @@
-use maa_harness::callbacks::{parse_depot_events, parse_operbox_events};
+use maa_harness::{
+    callbacks::{parse_depot_events, parse_operbox_events},
+    matching::{self, Status},
+};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 #[test]
 fn depot_parser_uses_final_done_snapshot_and_filters_material_ids() {
@@ -141,6 +145,76 @@ fn operbox_parser_rejects_missing_done_or_fields() {
 }
 
 #[test]
+fn depot_to_inventory_maps_known_ids_and_keeps_unknown_ids() {
+    let events = vec![json!({
+        "kind": "SubTaskExtraInfo",
+        "payload": {
+            "what": "DepotInfo",
+            "details": {
+                "done": true,
+                "data": "{\"30011\":12,\"30012\":5,\"mod_unlock_token\":3}"
+            }
+        }
+    })];
+    let snap = parse_depot_events(&events).unwrap();
+    let mut names = BTreeMap::new();
+    names.insert("30011".into(), "源岩".into());
+
+    let inv = snap.to_inventory(&names);
+    assert_eq!(inv.len(), 2);
+    assert_eq!(inv.get("源岩"), Some(&12));
+    assert_eq!(inv.get("30012"), Some(&5));
+    assert!(!inv.contains_key("mod_unlock_token"));
+}
+
+#[test]
+fn operbox_converts_into_matching_input_without_guessing_mastery() {
+    let events = vec![json!({
+        "kind": "SubTaskExtraInfo",
+        "payload": {
+            "what": "OperBoxInfo",
+            "details": {
+                "done": true,
+                "all_opers": [
+                    { "id": "char_a_unowned", "name": "阿米娅", "own": false, "rarity": 5 },
+                    { "id": "char_a", "name": "阿米娅", "own": true, "rarity": 5 },
+                    { "id": "char_b", "name": "某干员", "own": false, "rarity": 6 }
+                ],
+                "own_opers": [
+                    { "id": "char_a", "name": "阿米娅", "own": true, "rarity": 5, "elite": 2, "level": 80, "potential": 6 }
+                ]
+            }
+        }
+    })];
+    let snap = parse_operbox_events(&events).unwrap();
+    let input = json!({
+        "operators": snap.to_matching_operators(),
+        "copilots": [
+            {
+                "id": "c-ready",
+                "stage": "1-7",
+                "rating": 90,
+                "slots": [[{ "name": "阿米娅", "elite": 2, "level": 60 }]]
+            },
+            {
+                "id": "c-unknown",
+                "stage": "1-7",
+                "rating": 95,
+                "slots": [[{ "name": "阿米娅", "elite": 2, "level": 60, "mastery": { "S3": 3 } }]]
+            }
+        ]
+    });
+    let report = matching::analyze(input.to_string().as_bytes(), &[]).unwrap();
+    let by_id: BTreeMap<_, _> = report
+        .plans
+        .iter()
+        .map(|p| (p.id.as_str(), p.status))
+        .collect();
+    assert_eq!(by_id.get("c-ready"), Some(&Status::Ready));
+    assert_eq!(by_id.get("c-unknown"), Some(&Status::Unknown));
+}
+
+#[test]
 #[ignore = "requires local .work/admin-validation real callback samples"]
 fn parses_local_real_depot_and_operbox_samples() {
     let read_events = |path: &str| -> Vec<serde_json::Value> {
@@ -158,4 +232,12 @@ fn parses_local_real_depot_and_operbox_samples() {
     let operbox = parse_operbox_events(&operbox_events).expect("operbox snapshot parses");
     assert_eq!(operbox.all_opers.len(), 473);
     assert_eq!(operbox.own_opers.len(), 429);
+
+    let input = json!({
+        "operators": operbox.to_matching_operators(),
+        "copilots": []
+    });
+    let report = matching::analyze(input.to_string().as_bytes(), &[])
+        .expect("real operbox converts to valid matching input");
+    assert!(report.plans.is_empty());
 }
