@@ -126,3 +126,82 @@ fn v5_rejects_invalid_records_and_missing_paths() {
         assert_eq!(out.status.code(), Some(code));
     }
 }
+
+#[test]
+fn p8_13_verify_job_events_accepts_single_trailing_all_tasks_completed() {
+    let mut events: Vec<Value> = sample()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| {
+            json!({
+                "seq": idx + 1,
+                "at_ms": 1000 + idx,
+                "kind": e["kind"],
+                "task_id": e["payload"]["taskid"],
+                "payload": e["payload"],
+            })
+        })
+        .collect();
+    events.push(json!({
+        "seq": events.len() + 1,
+        "at_ms": 2000,
+        "kind": "AllTasksCompleted",
+        "payload": {"finished_tasks": [17]}
+    }));
+    let exp = sample()["expected"].clone();
+    let report = maa_harness::copilot::verify_job_events(
+        "playcover",
+        exp["task_id"].as_u64().unwrap() as u32,
+        exp["stage_name"].as_str().unwrap(),
+        exp["file_name"].as_str().unwrap(),
+        &events,
+    )
+    .unwrap();
+    assert!(report.evidence == maa_harness::copilot::Evidence::Candidate);
+}
+
+#[test]
+fn p8_13_verify_job_events_rejects_succeeded_without_stars_and_extra_events() {
+    let exp = sample()["expected"].clone();
+    let missing_events: Vec<Value> = serde_json::from_str::<Value>(MISSING).unwrap()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(idx, e)| {
+            json!({
+                "seq": idx + 1,
+                "at_ms": 1000 + idx,
+                "kind": e["kind"],
+                "task_id": e["payload"]["taskid"],
+                "payload": e["payload"],
+            })
+        })
+        .collect();
+    let report = maa_harness::copilot::verify_job_events(
+        "playcover",
+        exp["task_id"].as_u64().unwrap() as u32,
+        exp["stage_name"].as_str().unwrap(),
+        exp["file_name"].as_str().unwrap(),
+        &missing_events,
+    )
+    .unwrap();
+    assert!(report.evidence == maa_harness::copilot::Evidence::Unconfirmed);
+
+    // Extra AllTasksCompleted before the end must not validate.
+    let mut bad = missing_events.clone();
+    bad.push(json!({"seq": 99, "at_ms": 9999, "kind": "AllTasksCompleted", "payload": {}}));
+    bad.push(json!({"seq": 100, "at_ms": 10000, "kind": "AllTasksCompleted", "payload": {}}));
+    assert!(
+        maa_harness::copilot::verify_job_events(
+            "playcover",
+            exp["task_id"].as_u64().unwrap() as u32,
+            exp["stage_name"].as_str().unwrap(),
+            exp["file_name"].as_str().unwrap(),
+            &bad,
+        )
+        .is_err()
+    );
+}
