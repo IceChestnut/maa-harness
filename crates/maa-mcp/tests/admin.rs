@@ -157,7 +157,7 @@ fn admin_auth_matrix_isolates_admin_plane() {
             &[("Authorization", "Bearer admin-secret")]
         )
         .status,
-        405
+        403
     );
 }
 
