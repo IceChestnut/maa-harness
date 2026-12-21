@@ -113,7 +113,9 @@ impl UreqClient {
     pub fn new() -> Self {
         let mut config =
             ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120)));
-        config = config.proxy(None);
+        // Honor the standard proxy environment (HTTPS_PROXY etc.); without it
+        // this is a direct connection, same as before.
+        config = config.proxy(ureq::Proxy::try_from_env());
         Self {
             agent: config.build().into(),
         }

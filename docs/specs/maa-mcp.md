@@ -4,6 +4,7 @@
 
 ## 实现状态
 
+- 2026-12-21：`maa-mcp install / update --check / verify --deep` Mac 实机验收通过（v6.23.5 真实 manifest 下载 200,956,145 bytes、sha256 匹配、`verify --deep` ok）；`UreqClient` 改为 `ureq::Proxy::try_from_env()` 以支持代理环境。见 [installer-validation.md](installer-validation.md)。
 - 2026-12-19：`crates/maa-tool` 首版核心落地——`Engine`（设备状态、每设备独占租约、job 生命周期、幂等提交、事件游标、取消与有界等待）、`Backend` 接缝、`FakeBackend` 与 12 个集成测试。
 - 2026-12-20：核心契约加固——`EngineConfig` 增加 job 保留期、job 数上限、每 job 事件上限、任务数/参数大小上限与单 job 超时；`submit` 的 `idempotency_key` 必填；每设备操作串行化；新增 `JobStatus.elapsed_ms` 与 `DeviceState` 的 `Loading`/`Reconnecting`/`Restarting`；`ToolError` 可序列化为 `{code, message, details?}`。新增 7 个集成测试（共 19 个）。
 - 2026-12-20：`crates/maa-mcp` 首版 daemon 落地——依赖 `maa-tool`，提供 MCP Streamable HTTP `POST /mcp`（`initialize` / `tools/list` / `tools/call`）、10 个 `maa_*` 工具、`Mcp-Session-Id` 会话与 `MCP-Protocol-Version` 校验、Bearer token（只读/变更 scope）、`Origin` 校验、JSONL 审计，以及 `--instance-lock` / `--audit-log` 入口；5 个 HTTP/协议集成测试。

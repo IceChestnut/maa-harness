@@ -64,3 +64,9 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 - 本次三次 `CGSSessionScreenIsLocked=1` 全是 display sleep 触发：loginwindow log 紧邻 `[com.apple.SkyLight:display] [Display:Power] Event: Will Sleep` → `LWDisplayWillSleepCallback` → `startScreenLock` `kLWLockFromDisplayDim (5)`。所以更精确的表述是 **display asleep 导致 SCScreenshotManager 失败**，screen lock 是其结果。
 - Apple DTS 论坛帖 827059 明确：display asleep 时 SCScreenshotManager 无法截窗口（"no direct way ... while the display is asleep"）；未说 "屏幕亮着但锁屏密码界面" 会失败。
 - PlayTools 源码没有任何 `CGSSessionScreenIsLocked`/锁定判断，只调用 SCK；「display on + password lock screen」是否可截只能实测（未测；全部观测的锁屏都来自 display sleep）。需要手动锁屏（Ctrl+Cmd+Q 或 CGSession -suspend）再调 SCRN 验证，解完锁再测。
+
+## 2026-12-21 22:00 · 新版资源 v6.23.5 检查：QuickSwitch workaround 仍需要
+
+- 已装 resource `version.json`：`last_updated=2026-12-09 11:41:06.000`（activity 星星不愿入睡）。MaaResource main 的 `version.json`：`last_updated=2026-12-18 13:01:48.000`（activity 未许之地·复刻），12-09 后有 14 个提交，有更新；`maa-mcp install` 的 v6.23.5 包内 resource/version.json 也是 2026-12-18 13:01:48.000。
+- 安装 v6.23.5 到 `/tmp/maa-mcp-install-test` 后比对：`tasks/UiTheme/QuickSwitch.json` sha256 `8ca2e30f…` 与 2026-12-09 的 `.m2-03-bak` **完全一致**；`template/QuickSwitch/Infrast.png` sha256 `fbff43ae…` 也一致 → 稳定版新资源仍有 `QuickSwitch@Base.templThreshold 0.7` + `maskRange [150,255]`、`QuickSwitch@ToInfrast@Entry` 无 override，**仍需要 maskRange [0,255] workaround**（0.690315 < 0.7）。
+- 上游 `MaaAssistantArknights` dev-v2 已修（在 v6.23.5 发布之后，未含在此包）：`3493cb14` 移除 `QuickSwitch@Base.maskRange`、`127720c4` 移除 `templThreshold` 用默认 0.8。下次资源/版本再验证。

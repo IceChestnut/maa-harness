@@ -82,9 +82,9 @@ maa-mcp \
 
 ## 6. 第五步：日常链路复测与环境验收
 
-- [ ] 检查是否有 `2026-12-09` 之后的 MaaResource 更新；验证 `QuickSwitch/Infrast.png` 在新版资源下是否仍需 `maskRange: [0, 255]` workaround。
+- [x] 检查是否有 `2026-12-09` 之后的 MaaResource 更新；验证 `QuickSwitch/Infrast.png` 在新版资源下是否仍需 `maskRange: [0, 255]` workaround。（v6.23.5 资源 `2026-12-18`，QuickSwitch.json 与旧版逐字节同 → 仍需要；dev-v2 12-19 已修，见 [daily-flow-validation.md](specs/daily-flow-validation.md)）
 - [ ] 串联跑通 `StartUp → Recruit → Infrast → Mall → Award`，检查 `Fight` 的 `StageDrops` 事件样本并保存一份供增量记账解析器使用。
-- [ ] 验收 `maa-mcp install / update --check / verify --deep` 对真实 manifest 的下载与校验。
+- [x] 验收 `maa-mcp install / update --check / verify --deep` 对真实 manifest 的下载与校验。（v6.23.5 安装、deep verify ok；见 [installer-validation.md](specs/installer-validation.md)）
 - [ ] 长跑 soak 测试：验证防熄屏、心跳探活、断线重连和 `/admin/` 日志回看均稳定。
 
 ## 7. 相关文档索引

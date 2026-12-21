@@ -1,6 +1,6 @@
 # 开发进度
 
-更新于 2026-12-21 · **P-07f 已验收** · **P-08 / P-08a 离线与管理控制台能力已全部实现**（含 `maa-tool` 自动重启、`maa-mcp` 只读/受控写 `/admin/*` 与内嵌 HTML 面板、`P8-13` `verify_job_events`）。后续推进依赖 Mac 真机验收与联网升级 `zip`。
+更新于 2026-12-21 · **M2-03、P-08a、P-07f 已验收** · **P-08 / P-08a 离线与管理控制台能力已全部实现**（含 `maa-tool` 自动重启、`maa-mcp` 只读/受控写 `/admin/*` 与内嵌 HTML 面板、`P8-13` `verify_job_events`）。剩余为 handoff §6 环境验收。
 
 从这里查看进度和下一步。操作命令见[项目首页](../README.md)，长期目标见[产品规格](specs/product.md)。[最初的技术规格](../README.txt)保留立项时的需求，后续变更由下方决策记录和分阶段验收表说明。
 
@@ -37,7 +37,7 @@
 | P-08a | 已验收 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现；[Mac 实机验收记录](specs/maa-mcp-admin-validation.md) 通过，Rust CI 全绿 |
 | P-09 | 已验收（离线） | [活动与周期任务规则](specs/activity-rules.md)：[规则模型](../src/rules.rs)、[静默循环检测](../src/stall.rs)、[企鹅物流快照排序](../src/penguin.rs) 与 [8 项确定性测试](../tests/rules.rs) 已落地；待 Mac 采样 `Depot`/`OperBox`/`StageDrops` 对接真实数据 |
 
-**下一步** `main`（`03e662a`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) 推进：① ~~Mac 验收 `/admin/` 控制台、实时截图与 `asst.log` tail~~（[已通过](specs/maa-mcp-admin-validation.md)）；② `M2-03` 单元素 `copilot_list` 重采三星、非三星与理智不足样本并已用 `verify_job_events` 核验（[记录](specs/m2-03-validation.md)），中断样本待采；③ 采样只读 `Depot`/`OperBox` 与 `StageDrops` 真实回调。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** `main`（`91855dc`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。M2-03 已验收并已放开默认 `allow_copilot` 门禁（[记录](specs/m2-03-validation.md)）。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) §6 推进：① 资源更新检查（v6.23.5 仍需 maskRange workaround）；② 日常链整链复测与 `StageDrops` 样本待做；③ `maa-mcp install / update --check / verify --deep` 已通过（[记录](specs/installer-validation.md)）；④ 长跑 soak 待做。
 
 ## 决策索引
 
