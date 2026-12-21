@@ -2,7 +2,7 @@
 //! All authority to mutate the simulated game remains in Sandbox::execute.
 use crate::{
     Result,
-    agent::{Event, Policy},
+    agent::{Event, MAX_STEPS, Policy},
     tools::{Call, Sandbox},
 };
 use serde_json::{Value, json};
@@ -56,6 +56,26 @@ fn bounded(text: String) -> String {
     text.chars().take(1999).chain(['…']).collect()
 }
 
+fn halt_only_tool() -> Value {
+    json!([{
+        "type": "function",
+        "function": {
+            "name": "notify_and_halt",
+            "description": "Budget exhausted. Summarize verified progress, blind spots, and stop.",
+            "strict": true,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string"},
+                    "level": {"type": "string", "enum": ["info", "warning", "error"]}
+                },
+                "additionalProperties": false,
+                "required": ["message", "level"]
+            }
+        }
+    }])
+}
+
 fn messages(game: &Sandbox, history: &[Event]) -> Vec<Value> {
     let mut out = vec![
         json!({"role":"system","content":PROMPT}),
@@ -70,6 +90,15 @@ fn messages(game: &Sandbox, history: &[Event]) -> Vec<Value> {
             "function":{"name":event.tool_name,"arguments":event.arguments.to_string()}}]}),
         );
         out.push(json!({"role":"tool","tool_call_id":id,"content":bounded(event.result_summary.to_string())}));
+    }
+    let remaining = MAX_STEPS.saturating_sub(history.len());
+    if remaining <= 2 {
+        let notice = if remaining <= 1 {
+            "Final turn: only notify_and_halt is available. Summarize verified evidence, remaining gaps, and stop cleanly."
+        } else {
+            "Budget notice: only 2 turns remain before hard stop. Finish immediately or prepare to call notify_and_halt."
+        };
+        out.push(json!({"role":"system","content":notice}));
     }
     out
 }
@@ -121,8 +150,14 @@ impl ChatClient {
 
 impl Policy for ChatClient {
     fn propose(&mut self, game: &Sandbox, history: &[Event]) -> Result<Call> {
+        let remaining = MAX_STEPS.saturating_sub(history.len());
+        let active_tools = if remaining <= 1 {
+            halt_only_tool()
+        } else {
+            tools()
+        };
         let body = json!({"model":self.model,"messages":messages(game,history),
-            "tools":tools(),"tool_choice":"required","parallel_tool_calls":false});
+            "tools":active_tools,"tool_choice":"required","parallel_tool_calls":false});
         let mut request = self.agent.post(&self.endpoint);
         if let Some(key) = &self.key {
             request = request.header("Authorization", format!("Bearer {key}"));

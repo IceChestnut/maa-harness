@@ -1,6 +1,6 @@
 # 活动与周期任务规则（设计稿）
 
-**待实现** · 2026-12-21 · 将玩家玩法验收中确认的确定性规则沉淀为持久化状态与通知策略，而非依赖 LLM 临时记忆。
+**离线模型已实现** · 2026-12-21 · 已落地 `src/rules.rs`、`src/stall.rs`、`src/penguin.rs` 及 `tests/rules.rs` 确定性测试；真实 `Depot`/`OperBox`/`StageDrops` 对接见 [Mac 交接文档](../handoff-mac.md)。
 
 ## 设计原则
 
