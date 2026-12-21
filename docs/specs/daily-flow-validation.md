@@ -39,3 +39,12 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 - 给 `QuickSwitch@ToInfrast@Entry` 加 `"maskRange": [0, 255]`（继承自 `QuickSwitch@Base` 的 [150,255] 是 issue #19176 定位的根因）
 - 重启 maa-mcp 后 `maa_connect` 返回 `BACKEND_ERROR AsstConnect failed`；`asst.log`: `Cannot get screencap: invalid image size`（之前 kill daemon/restart 后也出现过，需等 PlayCover 窗口恢复）
 - 也 kill 了游戏重 `maa_start_game`，60s 后仍 connect 失败 → **maskRange 效果尚未验证**
+
+## 2026-12-21 12:22 解锁后：锁屏假设被证实，maskRange workaround 生效，日常链跑通
+
+- 12:22 屏幕锁解除（此前 `ioreg`: `CGSSessionScreenIsLocked=Yes`，`CGSSessionScreenLockedTime=1797822476`=11:07:56；`cua.getCapabilities().sessionLocked=true`）；**无其他改动**，`maa_connect` 立即 `ready` + 截图正常 → 锁屏确实会让 PlayTools `SCRN` 返回 0（asst.log: invalid image size）。解锁后先 `caffeinate -d -i -t 7200` 防止再锁。
+- 12:23 `StartUp`（client_type=Official）succeeded（189.8s）。
+- 12:26 `Infrast`（同样 9 类 facility、drones=_NotUse、mode=0）在 `maskRange:[0,255]` override 下：**succeeded**，elapsed 649426ms，1017 events。日志 `QuickSwitch/Infrast.png score: 0.979731 rect:[660,50,50,47]`（原 0.690315）——workaround 生效，不再无限点 QuickSwitch/Menu。
+- 12:37 `Mall → Award` 一条 job：**succeeded**，elapsed 129849ms，181 events，两 task 均 succeeded。
+- 结论：日常链 `StartUp → Recruit → Infrast → Mall → Award` 各环节可串联（Recruit 在 10:30 job-1 已 succeeded；Infrast 需要 maskRange workaround；Mall/Award 亦成功）。上游 issue #19176 的 maskRange [0,255] 是对症的。
+- 注意 MAA 桌面客户端 strings 有 `Disable screen sleep:` / `MAA is running; sleep is disabled.` / `MAAPreventSystemSleeping` / `NoDisplaySleepAssertion` 等 —— 它开了防熄屏 assertion，长时间后台不易触发锁屏；这解释了用户观察到的「客户端没问题」。
