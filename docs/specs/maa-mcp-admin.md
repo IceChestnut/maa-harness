@@ -1,6 +1,6 @@
 # P-08a · `maa-mcp` HTTP 管理与诊断端点（设计稿）
 
-**待验证（第一、二阶段已实现）** · 2026-12-21 · 只读控制面与实机诊断端点及测试已编写；本地无 `crates.io` 缓存且外网下载超时，待 GitHub CI 或联网环境执行 `cargo test --locked --workspace` 与 `clippy` 验收。
+**第一至三阶段及内嵌 HTML 控制台均已实现** · 2026-12-21 · 正在提交推送触发 GitHub CI 验证。
 
 ## 目标与定位
 
@@ -42,11 +42,14 @@
 - `GET /admin/devices`：当设备配置了 PlayCover launcher 时附加 `playtools_address` 与 `playtools_reachable` TCP 探活字段。
 - `GET /admin/install`：返回当前 `install.json` 记录与 `resource_version`。
 
-### 第三阶段：受控操作与轻量面板（待办）
+### 第三阶段：受控操作与轻量面板（本次已实现）
 
-- 写权限独立 token / scope：`POST /admin/jobs/{id}/cancel`、`POST /admin/devices/{id}/connect`、`POST /admin/devices/{id}/start-game`、`POST /admin/shutdown`。
-- 白名单配置热更新与原子持久化：`PATCH /admin/config`（仅允许 `default_wait_job_ms`、`max_wait_job_ms`、`allowed_origins`、`playcover_launchers` 等非底层绑定项）。
-- 可选内嵌单页只读 HTML 调试面板（直接消费 `/admin/*` JSON）。
+- 写权限独立 token（`--admin-write-token`）：只读 `admin_token` 调写接口返回 `403 FORBIDDEN`，MCP token 返回 `401`。
+- `POST /admin/jobs/{job_id}/cancel`：紧急取消卡死 job。
+- `POST /admin/devices/{device_id}/connect`：手动重连设备。
+- `POST /admin/devices/{device_id}/start-game`：按服务端 PlayCover profile 拉起游戏。
+- `PATCH /admin/config`：仅允许白名单热更项（`default_wait_job_ms`、`max_wait_job_ms`、`max_body_bytes`、`allowed_origins`）；拒绝 `allow_copilot` 等高危字段（`400 FIELD_NOT_HOT_RELOADABLE`）。
+- 内嵌单页 HTML 调试面板：`GET /admin` 与 `GET /admin/`（零外部依赖，支持可选 admin token 输入、自动刷新、设备/PlayTools 探活、截图预览、任务/事件查看、三类日志与配置/安装状态）。
 
 ## 实现细节约束
 

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAA MCP 控制台</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --card:#171a21; --border:#262b36; --text:#e6e8ec; --muted:#9aa3b2; --ok:#2ecc71; --warn:#f39c12; --err:#e74c3c; --accent:#4ea1ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--border); background:var(--card); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:16px; margin:0; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input, select, button { background:#0c0e12; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:#1d3557; border-color:#2b548a; }
+  main { max-width:1280px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+  section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; overflow:hidden; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#232834; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  pre { margin:0; padding:10px; background:#0b0d11; border:1px solid var(--border); border-radius:6px; max-height:280px; overflow:auto; font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap; word-break:break-word; }
+  img.shot { width:100%; max-height:360px; object-fit:contain; background:#000; border-radius:6px; border:1px solid var(--border); }
+  .muted { color:var(--muted); font-size:12px; }
+  tr.clickable { cursor:pointer; }
+  tr.clickable:hover { background:#1f2430; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MAA MCP 控制台</h1>
+  <div class="row">
+    <input id="token" type="password" placeholder="Admin Token（可选）" style="width:190px">
+    <button onclick="saveToken()">保存</button>
+    <label class="muted"><input id="auto" type="checkbox" checked> 自动刷新(5s)</label>
+    <button class="primary" onclick="refreshAll()">立即刷新</button>
+    <span id="status" class="badge">准备中</span>
+  </div>
+</header>
+<main>
+  <div class="grid">
+    <section>
+      <h2>总览</h2>
+      <div id="overview" class="muted">加载中…</div>
+    </section>
+    <section>
+      <h2>设备</h2>
+      <div id="devices" class="muted">加载中…</div>
+    </section>
+    <section>
+      <h2>资源安装状态</h2>
+      <pre id="install">加载中…</pre>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>
+        <span>实时截图</span>
+        <span class="row">
+          <select id="shotDevice"></select>
+          <button onclick="loadShot()">抓取</button>
+        </span>
+      </h2>
+      <img id="shot" class="shot" alt="尚未抓取截图">
+      <div id="shotMsg" class="muted" style="margin-top:6px"></div>
+    </section>
+    <section>
+      <h2>生效配置（脱敏）</h2>
+      <pre id="config">加载中…</pre>
+    </section>
+  </div>
+
+  <section>
+    <h2>
+      <span>任务列表</span>
+      <span class="row">
+        <select id="jobState" onchange="refreshJobs()">
+          <option value="">全部状态</option>
+          <option value="running">running</option>
+          <option value="queued">queued</option>
+          <option value="succeeded">succeeded</option>
+          <option value="failed">failed</option>
+          <option value="cancelled">cancelled</option>
+          <option value="unknown">unknown</option>
+        </select>
+      </span>
+    </h2>
+    <div id="jobs" class="muted">加载中…</div>
+  </section>
+
+  <section id="eventBox" style="display:none">
+    <h2><span id="eventTitle">事件流</span><button onclick="document.getElementById('eventBox').style.display='none'">关闭</button></h2>
+    <pre id="events"></pre>
+  </section>
+
+  <div class="grid">
+    <section>
+      <h2>MaaCore 日志（asst.log tail）</h2>
+      <pre id="maacoreLog">加载中…</pre>
+    </section>
+    <section>
+      <h2>Daemon 日志</h2>
+      <pre id="daemonLog">加载中…</pre>
+    </section>
+  </div>
+
+  <section>
+    <h2>审计日志（最新 50 条）</h2>
+    <pre id="auditLog">加载中…</pre>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let selectedJob = null;
+const saved = sessionStorage.getItem('maa_admin_token') || '';
+$('token').value = saved;
+
+function saveToken() {
+  sessionStorage.setItem('maa_admin_token', $('token').value.trim());
+  refreshAll();
+}
+function headers() {
+  const t = $('token').value.trim();
+  return t ? { Authorization: 'Bearer ' + t } : {};
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = text; }
+  if (!res.ok) throw new Error(res.status + ' ' + (data?.error?.message || text));
+  return data;
+}
+function setStatus(text, cls) {
+  const el = $('status');
+  el.textContent = text;
+  el.className = 'badge ' + (cls || '');
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function refreshOverview() {
+  const d = await api('/admin/overview');
+  const cls = d.loading_state === 'ready' ? 'ok' : (d.loading_state.startsWith('failed') ? 'err' : 'warn');
+  $('overview').innerHTML = `
+    <div>状态：<b class="${cls}">${esc(d.loading_state)}</b> · 版本：${esc(d.daemon_version)}</div>
+    <div>运行：${Math.round((d.uptime_ms||0)/1000)}s · 设备：${d.device_total} · 任务：${d.job_total}</div>
+    <div>Core：${esc(d.capabilities.core_version || '-')} · 资源：${esc(d.capabilities.resource_version || '-')}</div>
+    <div>安全闸门：Copilot=${d.guards.allow_copilot ? '<span class="warn">开</span>' : '<span class="ok">关</span>'} · Fight stone=0=<span class="ok">锁</span></div>
+  `;
+}
+
+async function refreshDevices() {
+  const d = await api('/admin/devices');
+  const sel = $('shotDevice');
+  const prev = sel.value;
+  sel.innerHTML = d.devices.map(x => `<option value="${esc(x.device_id)}">${esc(x.device_id)}</option>`).join('');
+  if (prev && d.devices.some(x => x.device_id === prev)) sel.value = prev;
+  $('devices').innerHTML = d.devices.length ? `<table><tr><th>ID</th><th>状态</th><th>Job</th><th>PlayTools</th></tr>${
+    d.devices.map(x => `<tr>
+      <td>${esc(x.device_id)}</td>
+      <td>${esc(x.state)}</td>
+      <td>${esc(x.active_job || '-')}</td>
+      <td>${x.playtools_reachable === undefined ? '-' : (x.playtools_reachable ? '<span class="ok">通</span>' : '<span class="err">不通</span>')}</td>
+    </tr>`).join('')
+  }</table>` : '<div class="muted">无设备</div>';
+}
+
+async function refreshJobs() {
+  const st = $('jobState').value;
+  const q = st ? '?limit=30&state=' + encodeURIComponent(st) : '?limit=30';
+  const d = await api('/admin/jobs' + q);
+  $('jobs').innerHTML = d.jobs.length ? `<table><tr><th>Job</th><th>设备</th><th>状态</th><th>任务</th><th>耗时</th></tr>${
+    d.jobs.map(j => `<tr class="clickable" onclick="loadEvents('${esc(j.job_id)}')">
+      <td>${esc(j.job_id)}</td>
+      <td>${esc(j.device_id)}</td>
+      <td>${esc(j.state)}</td>
+      <td>${esc((j.tasks||[]).map(t => t.type+':'+t.state).join(', '))}</td>
+      <td>${j.elapsed_ms != null ? Math.round(j.elapsed_ms/1000)+'s' : '-'}</td>
+    </tr>`).join('')
+  }</table>` : '<div class="muted">暂无任务</div>';
+}
+
+async function loadEvents(jobId) {
+  selectedJob = jobId;
+  $('eventBox').style.display = 'block';
+  $('eventTitle').textContent = '事件流 · ' + jobId;
+  try {
+    const d = await api('/admin/jobs/' + encodeURIComponent(jobId) + '/events?limit=200');
+    $('events').textContent = JSON.stringify(d.events, null, 2);
+  } catch (e) {
+    $('events').textContent = String(e);
+  }
+}
+
+async function loadShot() {
+  const dev = $('shotDevice').value;
+  if (!dev) return;
+  $('shotMsg').textContent = '抓取中…';
+  try {
+    const res = await fetch('/admin/devices/' + encodeURIComponent(dev) + '/screenshot', { headers: headers() });
+    if (!res.ok) throw new Error(res.status + ' ' + await res.text());
+    const blob = await res.blob();
+    if ($('shot').dataset.url) URL.revokeObjectURL($('shot').dataset.url);
+    const url = URL.createObjectURL(blob);
+    $('shot').src = url;
+    $('shot').dataset.url = url;
+    $('shotMsg').textContent = new Date().toLocaleTimeString() + ' · ' + blob.size + ' bytes';
+  } catch (e) {
+    $('shotMsg').textContent = '失败：' + e.message;
+  }
+}
+
+async function refreshAll() {
+  try {
+    await Promise.all([
+      refreshOverview(),
+      refreshDevices(),
+      refreshJobs(),
+      api('/admin/install').then(d => $('install').textContent = JSON.stringify(d, null, 2)),
+      api('/admin/config').then(d => $('config').textContent = JSON.stringify(d, null, 2)),
+      api('/admin/logs/maacore?lines=120').then(d => $('maacoreLog').textContent = d.exists ? d.lines.join('\n') : (d.configured ? '(日志文件尚未生成)' : '(未配置 --maa-core-user-dir)')),
+      api('/admin/logs/daemon?limit=80').then(d => $('daemonLog').textContent = d.entries.map(e => `[${new Date(e.ts_ms).toLocaleTimeString()}] ${e.level} ${e.message}`).join('\n') || '(空)'),
+      api('/admin/logs/audit?limit=50').then(d => $('auditLog').textContent = d.entries.map(e => JSON.stringify(e)).join('\n') || '(空)'),
+    ]);
+    if (selectedJob && $('eventBox').style.display !== 'none') loadEvents(selectedJob);
+    setStatus('已同步 ' + new Date().toLocaleTimeString(), 'ok');
+  } catch (e) {
+    setStatus(e.message, 'err');
+  }
+}
+
+refreshAll();
+setInterval(() => { if ($('auto').checked) refreshAll(); }, 5000);
+</script>
+</body>
+</html>

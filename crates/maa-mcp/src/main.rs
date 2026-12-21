@@ -22,6 +22,7 @@ struct Options {
     devices: Vec<String>,
     tokens: Vec<AccessToken>,
     admin_token: Option<String>,
+    admin_write_token: Option<String>,
     origins: Vec<String>,
     audit_log: Option<PathBuf>,
     instance_lock: Option<PathBuf>,
@@ -37,7 +38,7 @@ struct Options {
 fn usage() -> &'static str {
     "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
-                    \x20             [--admin-token TOKEN]\n\
+                    \x20             [--admin-token TOKEN] [--admin-write-token TOKEN]\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
                     \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
                     \x20             [--allow-copilot]  (M2-03 controlled validation only; default off)\n\
@@ -51,6 +52,7 @@ fn parse_args() -> Result<Options, String> {
         devices: Vec::new(),
         tokens: Vec::new(),
         admin_token: None,
+        admin_write_token: None,
         origins: Vec::new(),
         audit_log: None,
         instance_lock: None,
@@ -77,6 +79,9 @@ fn parse_args() -> Result<Options, String> {
                 .tokens
                 .push(AccessToken::new(value("--readonly-token")?, true)),
             "--admin-token" => options.admin_token = Some(value("--admin-token")?),
+            "--admin-write-token" => {
+                options.admin_write_token = Some(value("--admin-write-token")?)
+            }
             "--origin" => options.origins.push(value("--origin")?),
             "--audit-log" => options.audit_log = Some(PathBuf::from(value("--audit-log")?)),
             "--instance-lock" => {
@@ -307,6 +312,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = ServerConfig {
         tokens: options.tokens,
         admin_token: options.admin_token,
+        admin_write_token: options.admin_write_token,
         allowed_origins: options.origins,
         audit_log: options.audit_log,
         maacore_log: options
@@ -337,6 +343,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 EngineConfig {
                     heartbeat_interval: Some(Duration::from_secs(10)),
                     heartbeat_failure_threshold: 3,
+                    auto_restart_delay: Some(Duration::from_secs(2)),
                     ..EngineConfig::default()
                 },
             ) {

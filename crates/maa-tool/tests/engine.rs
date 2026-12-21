@@ -729,3 +729,74 @@ fn list_jobs_returns_newest_first_and_prunes_expired() {
     std::thread::sleep(Duration::from_millis(80));
     assert!(engine.list_jobs().is_empty());
 }
+
+#[test]
+fn auto_restart_recovers_device_from_restarting_without_replaying_job() {
+    struct PanicOnceBackend {
+        inner: FakeBackend,
+        panicked: AtomicBool,
+    }
+    impl Backend for PanicOnceBackend {
+        fn capabilities(&self) -> Capabilities {
+            self.inner.capabilities()
+        }
+        fn devices(&self) -> Vec<DeviceId> {
+            self.inner.devices()
+        }
+        fn connect(&self, device: &DeviceId) -> Result<(), ToolError> {
+            self.inner.connect(device)
+        }
+        fn disconnect(&self, device: &DeviceId) -> Result<(), ToolError> {
+            self.inner.disconnect(device)
+        }
+        fn run(&self, request: RunRequest) -> RunOutcome {
+            if !self.panicked.swap(true, Ordering::SeqCst) {
+                panic!("simulated worker crash");
+            }
+            self.inner.run(request)
+        }
+        fn cancel(&self, job_id: &JobId) -> Result<(), ToolError> {
+            self.inner.cancel(job_id)
+        }
+        fn screenshot(&self, device: &DeviceId) -> Result<Vec<u8>, ToolError> {
+            self.inner.screenshot(device)
+        }
+    }
+
+    let backend = Arc::new(PanicOnceBackend {
+        inner: FakeBackend::new(&["emu-1"]),
+        panicked: AtomicBool::new(false),
+    });
+    let config = EngineConfig {
+        auto_restart_delay: Some(Duration::from_millis(20)),
+        ..EngineConfig::default()
+    };
+    let engine = Engine::with_config(backend, config).unwrap();
+    let device = DeviceId::new("emu-1");
+    engine.connect(&device).unwrap();
+
+    let crashed = engine
+        .submit(&device, vec![task("Fight")], "crash-1")
+        .unwrap();
+    let done = engine
+        .wait_job(&crashed.job_id, Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(done.status.state, JobState::Unknown);
+    assert_eq!(done.status.error.as_ref().unwrap().code, "backend_panic");
+
+    // Wait for auto-restart to return the device to Ready.
+    wait_for(|| engine.device_status(&device).unwrap().state == DeviceState::Ready);
+    // Crashed job stays Unknown (never replayed).
+    assert_eq!(
+        engine.get_job(&crashed.job_id).unwrap().state,
+        JobState::Unknown
+    );
+    // New job succeeds cleanly.
+    let next = engine
+        .submit(&device, vec![task("StartUp")], "recover-2")
+        .unwrap();
+    let next_done = engine
+        .wait_job(&next.job_id, Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(next_done.status.state, JobState::Succeeded);
+}

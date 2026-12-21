@@ -19,7 +19,7 @@
 - 2026-12-20：M2-03 输入闸门——`ServerConfig.allow_copilot` 默认 `false`，`Copilot`/`SSSCopilot` 等含 `copilot` 的任务直接 `INVALID_PARAMS` 拒绝；`Fight` 的 `stone` 强制为整数 0（非 0 拒绝）。审计见 [m2-03-stone-audit.md](m2-03-stone-audit.md)。
 - 2026-12-20：本地 `RUSTUP_TOOLCHAIN=stable cargo test --locked --workspace`（163 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings` 通过；未跑 CI。
 - 已通过 `cargo test --locked --workspace`（125 个测试）与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。
-- 尚未实现：worker 自动重启（当前只标 `Restarting`，未自动重建 worker）、真实作业验收；原生薄封装已过 mock 契约 + PlayCover 只读与 StartUp 真机验证（回调转发 28 条）。
+- 已实现：worker 崩溃自动重启（`EngineConfig.auto_restart_delay`，`maa-mcp` 启用真实库时默认 2s 自动重连，不重放已崩 job）。待 Mac 真机验收：M2-03 单元素 `copilot_list` 三星与理智不足样本、日常链整链复测、`installer` 真实下载与长跑稳定性。
 
 ## 目标
 

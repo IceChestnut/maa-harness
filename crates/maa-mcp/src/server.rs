@@ -70,6 +70,9 @@ pub struct ServerConfig {
     /// When empty and `tokens` is non-empty, `/admin/*` rejects requests to
     /// avoid exposing the admin plane without authentication.
     pub admin_token: Option<String>,
+    /// Optional bearer token for mutating `/admin/*` endpoints (`POST`/`PATCH`).
+    /// A read-only `admin_token` cannot call mutating admin endpoints.
+    pub admin_write_token: Option<String>,
     /// M2-03 gate: Copilot-family tasks stay disabled until the stone-safety
     /// proof is accepted. Not exposed on the CLI while M2-03 is blocked.
     pub allow_copilot: bool,
@@ -89,9 +92,18 @@ impl Default for ServerConfig {
             max_daemon_logs: 500,
             playcover_launchers: HashMap::new(),
             admin_token: None,
+            admin_write_token: None,
             allow_copilot: false,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+struct RuntimeConfig {
+    allowed_origins: Vec<String>,
+    max_body_bytes: usize,
+    default_wait_job_ms: u64,
+    max_wait_job_ms: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +169,7 @@ pub struct Server {
 struct ServerInner {
     engine: Mutex<Engine>,
     config: ServerConfig,
+    runtime: Mutex<RuntimeConfig>,
     started_at: Instant,
     sessions: Mutex<HashMap<String, ()>>,
     next_session: AtomicU64,
@@ -176,10 +189,17 @@ impl Server {
         config: ServerConfig,
         launcher: Arc<dyn GameLauncher>,
     ) -> Self {
+        let runtime = RuntimeConfig {
+            allowed_origins: config.allowed_origins.clone(),
+            max_body_bytes: config.max_body_bytes,
+            default_wait_job_ms: config.default_wait_job_ms,
+            max_wait_job_ms: config.max_wait_job_ms,
+        };
         Self {
             inner: Arc::new(ServerInner {
                 engine: Mutex::new(engine),
                 config,
+                runtime: Mutex::new(runtime),
                 started_at: Instant::now(),
                 sessions: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(0),
@@ -249,6 +269,16 @@ impl Server {
         if route == "/healthz" {
             return self.handle_healthz(request);
         }
+        if route == "/admin" || route == "/admin/" {
+            if request.method != "GET" {
+                return HttpResponse::text(405, "method not allowed").with_header("Allow", "GET");
+            }
+            return HttpResponse {
+                status: 200,
+                headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into())],
+                body: include_str!("admin_ui.html").as_bytes().to_vec(),
+            };
+        }
         if route.starts_with("/admin/") {
             return self.handle_admin(route, query, request);
         }
@@ -283,13 +313,16 @@ impl Server {
         if !self.origin_allowed(request) {
             return admin_error(403, "FORBIDDEN_ORIGIN", "origin is not allowed");
         }
+        if matches!(request.method.as_str(), "POST" | "PATCH") {
+            return self.handle_admin_write(route, request);
+        }
         if request.method != "GET" {
             return admin_error(
                 405,
                 "METHOD_NOT_ALLOWED",
-                "only GET is supported on /admin/*",
+                "only GET, POST and PATCH are supported on /admin/*",
             )
-            .with_header("Allow", "GET");
+            .with_header("Allow", "GET, POST, PATCH");
         }
         if let Err(response) = self.authenticate_admin(request) {
             return response;
@@ -327,8 +360,14 @@ impl Server {
     }
 
     fn authenticate_admin(&self, request: &HttpRequest) -> Result<(), HttpResponse> {
+        let token = bearer_token(request);
+        if let Some(expected_write) = self.inner.config.admin_write_token.as_deref()
+            && token == Some(expected_write)
+        {
+            return Ok(());
+        }
         if let Some(expected) = self.inner.config.admin_token.as_deref() {
-            if bearer_token(request) == Some(expected) {
+            if token == Some(expected) {
                 return Ok(());
             }
             return Err(
@@ -336,15 +375,217 @@ impl Server {
                     .with_header("WWW-Authenticate", "Bearer"),
             );
         }
-        if !self.inner.config.tokens.is_empty() {
+        if self.inner.config.admin_write_token.is_some() || !self.inner.config.tokens.is_empty() {
             return Err(admin_error(
                 401,
                 "ADMIN_TOKEN_REQUIRED",
-                "admin_token must be configured when MCP tokens are enabled",
+                "admin_token must be configured when tokens are enabled",
             )
             .with_header("WWW-Authenticate", "Bearer"));
         }
         Ok(())
+    }
+
+    fn authenticate_admin_write(&self, request: &HttpRequest) -> Result<(), HttpResponse> {
+        let token = bearer_token(request);
+        if let Some(expected_write) = self.inner.config.admin_write_token.as_deref() {
+            if token == Some(expected_write) {
+                return Ok(());
+            }
+            if self
+                .inner
+                .config
+                .admin_token
+                .as_deref()
+                .is_some_and(|ro| token == Some(ro))
+            {
+                return Err(admin_error(
+                    403,
+                    "FORBIDDEN",
+                    "read-only admin token cannot perform write actions",
+                ));
+            }
+            return Err(admin_error(
+                401,
+                "UNAUTHORIZED",
+                "valid admin write bearer token required",
+            )
+            .with_header("WWW-Authenticate", "Bearer"));
+        }
+        if self.inner.config.admin_token.is_some() || !self.inner.config.tokens.is_empty() {
+            return Err(admin_error(
+                403,
+                "ADMIN_WRITE_TOKEN_REQUIRED",
+                "admin_write_token must be configured for mutating admin endpoints",
+            ));
+        }
+        Ok(())
+    }
+
+    fn handle_admin_write(&self, route: &str, request: &HttpRequest) -> HttpResponse {
+        if let Err(response) = self.authenticate_admin_write(request) {
+            return response;
+        }
+        if request.method == "PATCH" && route == "/admin/config" {
+            return self.admin_patch_config(&request.body);
+        }
+        if request.method != "POST" {
+            return admin_error(405, "METHOD_NOT_ALLOWED", "method not allowed for route");
+        }
+        if let Some(rest) = route.strip_prefix("/admin/jobs/")
+            && let Some(job_id) = rest.strip_suffix("/cancel")
+            && !job_id.is_empty()
+            && !job_id.contains('/')
+        {
+            let id = JobId::new(job_id);
+            self.log("info", format!("admin cancel job {job_id}"));
+            return match self.engine().cancel_job(&id) {
+                Ok(status) => HttpResponse::json(200, serde_json::to_value(status).unwrap()),
+                Err(error @ ToolError::JobNotFound(_)) => tool_error_http(404, &error),
+                Err(error) => tool_error_http(500, &error),
+            };
+        }
+        if let Some(rest) = route.strip_prefix("/admin/devices/") {
+            if let Some(device_id) = rest.strip_suffix("/connect")
+                && !device_id.is_empty()
+                && !device_id.contains('/')
+            {
+                let lock = self.device_op_lock(device_id);
+                let _guard = lock.lock().unwrap();
+                let id = DeviceId::new(device_id);
+                self.log("info", format!("admin connect device {device_id}"));
+                return match self.engine().connect(&id) {
+                    Ok(status) => HttpResponse::json(200, serde_json::to_value(status).unwrap()),
+                    Err(error @ ToolError::DeviceNotFound(_)) => tool_error_http(404, &error),
+                    Err(error @ ToolError::DeviceBusy { .. }) => tool_error_http(409, &error),
+                    Err(error) => tool_error_http(500, &error),
+                };
+            }
+            if let Some(device_id) = rest.strip_suffix("/start-game")
+                && !device_id.is_empty()
+                && !device_id.contains('/')
+            {
+                let lock = self.device_op_lock(device_id);
+                let _guard = lock.lock().unwrap();
+                self.log("info", format!("admin start-game device {device_id}"));
+                let mut args = Map::new();
+                args.insert("device_id".into(), json!(device_id));
+                return match self.start_game(&args) {
+                    Ok(val) => {
+                        let is_err = val.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                        let text = val
+                            .pointer("/content/0/text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("{}");
+                        let parsed = serde_json::from_str::<Value>(text).unwrap_or(json!({}));
+                        if is_err {
+                            HttpResponse::json(409, json!({"error": parsed}))
+                        } else {
+                            HttpResponse::json(200, parsed)
+                        }
+                    }
+                    Err(failure) => admin_error(400, "INVALID_PARAMS", &failure.message),
+                };
+            }
+        }
+        admin_error(404, "NOT_FOUND", "unknown admin write endpoint")
+    }
+
+    fn admin_patch_config(&self, body: &[u8]) -> HttpResponse {
+        let Ok(value) = serde_json::from_slice::<Value>(body) else {
+            return admin_error(400, "INVALID_PARAMS", "body must be valid JSON");
+        };
+        let Some(object) = value.as_object() else {
+            return admin_error(400, "INVALID_PARAMS", "body must be a JSON object");
+        };
+        let mut runtime = self.inner.runtime.lock().unwrap();
+        let mut updated = runtime.clone();
+        for (key, val) in object {
+            match key.as_str() {
+                "default_wait_job_ms" => match val.as_u64() {
+                    Some(n) if n > 0 => updated.default_wait_job_ms = n,
+                    _ => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "default_wait_job_ms must be a positive integer",
+                        );
+                    }
+                },
+                "max_wait_job_ms" => match val.as_u64() {
+                    Some(n) if n > 0 => updated.max_wait_job_ms = n,
+                    _ => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "max_wait_job_ms must be a positive integer",
+                        );
+                    }
+                },
+                "max_body_bytes" => match val.as_u64() {
+                    Some(n) if (1024..=16 * 1024 * 1024).contains(&n) => {
+                        updated.max_body_bytes = n as usize;
+                    }
+                    _ => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "max_body_bytes must be between 1024 and 16777216",
+                        );
+                    }
+                },
+                "allowed_origins" => match val.as_array() {
+                    Some(items) => {
+                        let mut origins = Vec::with_capacity(items.len());
+                        for item in items {
+                            let Some(s) = item.as_str() else {
+                                return admin_error(
+                                    400,
+                                    "INVALID_PARAMS",
+                                    "allowed_origins entries must be strings",
+                                );
+                            };
+                            origins.push(s.to_owned());
+                        }
+                        updated.allowed_origins = origins;
+                    }
+                    None => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "allowed_origins must be an array of strings",
+                        );
+                    }
+                },
+                other => {
+                    return admin_error(
+                        400,
+                        "FIELD_NOT_HOT_RELOADABLE",
+                        &format!("field {other} cannot be modified via PATCH /admin/config"),
+                    );
+                }
+            }
+        }
+        if updated.default_wait_job_ms > updated.max_wait_job_ms {
+            return admin_error(
+                400,
+                "INVALID_PARAMS",
+                "default_wait_job_ms cannot exceed max_wait_job_ms",
+            );
+        }
+        *runtime = updated;
+        let snapshot = runtime.clone();
+        drop(runtime);
+        self.log("info", "admin updated hot-reloadable config");
+        HttpResponse::json(
+            200,
+            json!({
+                "allowed_origins": snapshot.allowed_origins,
+                "max_body_bytes": snapshot.max_body_bytes,
+                "default_wait_job_ms": snapshot.default_wait_job_ms,
+                "max_wait_job_ms": snapshot.max_wait_job_ms,
+            }),
+        )
     }
 
     fn admin_overview(&self) -> HttpResponse {
@@ -708,6 +949,7 @@ impl Server {
 
     fn admin_config(&self) -> HttpResponse {
         let cfg = &self.inner.config;
+        let rt = self.inner.runtime.lock().unwrap().clone();
         let read_only_tokens = cfg.tokens.iter().filter(|t| t.read_only).count();
         let write_tokens = cfg.tokens.len().saturating_sub(read_only_tokens);
         let playcover_devices: Vec<Value> = cfg
@@ -731,17 +973,18 @@ impl Server {
                         "mcp_write_token_count": write_tokens,
                         "mcp_readonly_token_count": read_only_tokens,
                         "admin_token_configured": cfg.admin_token.is_some(),
+                        "admin_write_token_configured": cfg.admin_write_token.is_some(),
                     },
                     "audit_log_configured": cfg.audit_log.is_some(),
                     "maacore_log_configured": cfg.maacore_log.is_some(),
                     "install_root_configured": cfg.install_root.is_some(),
                     "allow_copilot": cfg.allow_copilot,
                 },
-                "hot_reloadable_later": {
-                    "allowed_origins": cfg.allowed_origins,
-                    "max_body_bytes": cfg.max_body_bytes,
-                    "default_wait_job_ms": cfg.default_wait_job_ms,
-                    "max_wait_job_ms": cfg.max_wait_job_ms,
+                "hot_reloadable": {
+                    "allowed_origins": rt.allowed_origins,
+                    "max_body_bytes": rt.max_body_bytes,
+                    "default_wait_job_ms": rt.default_wait_job_ms,
+                    "max_wait_job_ms": rt.max_wait_job_ms,
                     "playcover_launchers": playcover_devices,
                 },
             }),
@@ -793,7 +1036,8 @@ impl Server {
             Ok(access) => access,
             Err(response) => return response,
         };
-        if request.body.len() > self.inner.config.max_body_bytes {
+        let max_body = self.inner.runtime.lock().unwrap().max_body_bytes;
+        if request.body.len() > max_body {
             return HttpResponse::json(
                 413,
                 protocol::error(
@@ -1011,9 +1255,11 @@ impl Server {
             }
             "maa_wait_job" => {
                 let job = JobId::new(require_str(args, "job_id")?);
+                let rt = self.inner.runtime.lock().unwrap();
                 let timeout_ms = optional_u64(args, "timeout_ms")?
-                    .unwrap_or(self.inner.config.default_wait_job_ms)
-                    .min(self.inner.config.max_wait_job_ms);
+                    .unwrap_or(rt.default_wait_job_ms)
+                    .min(rt.max_wait_job_ms);
+                drop(rt);
                 tool_result(
                     self.engine()
                         .wait_job(&job, Duration::from_millis(timeout_ms)),
@@ -1191,7 +1437,9 @@ impl Server {
             return true;
         };
         self.inner
-            .config
+            .runtime
+            .lock()
+            .unwrap()
             .allowed_origins
             .iter()
             .any(|allowed| allowed == origin)
@@ -1564,8 +1812,10 @@ fn write_response(stream: &mut TcpStream, response: &HttpResponse) -> io::Result
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
+        500 => "Internal Server Error",
         _ => "OK",
     };
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, reason);

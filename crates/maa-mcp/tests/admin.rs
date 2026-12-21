@@ -470,3 +470,114 @@ fn admin_install_reports_unconfigured_and_missing() {
     assert!(body["record"].is_null());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn admin_html_panel_is_served_at_admin_root() {
+    let server = make_server(ServerConfig::default());
+    for path in ["/admin", "/admin/"] {
+        let resp = req(&server, "GET", path, &[]);
+        assert_eq!(resp.status, 200);
+        let text = String::from_utf8(resp.body).unwrap();
+        assert!(text.contains("MAA MCP 控制台"));
+        assert!(text.contains("/admin/overview"));
+    }
+    assert_eq!(req(&server, "POST", "/admin/", &[]).status, 405);
+}
+
+#[test]
+fn admin_write_endpoints_enforce_separate_write_token_and_hot_reload_config() {
+    let server = make_server(ServerConfig {
+        tokens: vec![AccessToken::new("mcp-secret", false)],
+        admin_token: Some("admin-ro".into()),
+        admin_write_token: Some("admin-rw".into()),
+        ..ServerConfig::default()
+    });
+
+    // Read-only admin token can read, but cannot write.
+    assert_eq!(
+        req(
+            &server,
+            "GET",
+            "/admin/overview",
+            &[("Authorization", "Bearer admin-ro")]
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        req(
+            &server,
+            "POST",
+            "/admin/devices/emu-1/connect",
+            &[("Authorization", "Bearer admin-ro")]
+        )
+        .status,
+        403
+    );
+    // MCP token is rejected on write endpoints.
+    assert_eq!(
+        req(
+            &server,
+            "POST",
+            "/admin/devices/emu-1/connect",
+            &[("Authorization", "Bearer mcp-secret")]
+        )
+        .status,
+        401
+    );
+    // Write admin token can connect device.
+    let connected = req(
+        &server,
+        "POST",
+        "/admin/devices/emu-1/connect",
+        &[("Authorization", "Bearer admin-rw")],
+    );
+    assert_eq!(connected.status, 200);
+    assert_eq!(body_json(&connected)["state"], "ready");
+
+    // PATCH /admin/config updates whitelisted fields and rejects allow_copilot.
+    let patch_ok = server.handle(&HttpRequest {
+        method: "PATCH".into(),
+        path: "/admin/config".into(),
+        headers: vec![
+            ("Authorization".into(), "Bearer admin-rw".into()),
+            ("Content-Type".into(), "application/json".into()),
+        ],
+        body: json!({
+            "default_wait_job_ms": 5000,
+            "max_wait_job_ms": 15000,
+            "allowed_origins": ["http://127.0.0.1:8765"]
+        })
+        .to_string()
+        .into_bytes(),
+    });
+    assert_eq!(patch_ok.status, 200);
+    assert_eq!(body_json(&patch_ok)["default_wait_job_ms"], 5000);
+
+    let patch_bad = server.handle(&HttpRequest {
+        method: "PATCH".into(),
+        path: "/admin/config".into(),
+        headers: vec![
+            ("Authorization".into(), "Bearer admin-rw".into()),
+            ("Content-Type".into(), "application/json".into()),
+        ],
+        body: json!({"allow_copilot": true}).to_string().into_bytes(),
+    });
+    assert_eq!(patch_bad.status, 400);
+    assert_eq!(
+        body_json(&patch_bad)["error"]["code"],
+        "FIELD_NOT_HOT_RELOADABLE"
+    );
+
+    // Unknown job cancel returns 404.
+    assert_eq!(
+        req(
+            &server,
+            "POST",
+            "/admin/jobs/no-such-job/cancel",
+            &[("Authorization", "Bearer admin-rw")]
+        )
+        .status,
+        404
+    );
+}

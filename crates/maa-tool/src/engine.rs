@@ -37,6 +37,9 @@ pub struct EngineConfig {
     pub heartbeat_interval: Option<Duration>,
     /// Consecutive failed health probes before a device is marked Reconnecting.
     pub heartbeat_failure_threshold: usize,
+    /// Optional delay before automatically reconnecting a device stuck in
+    /// `Restarting` after a worker panic. `None` keeps manual recovery.
+    pub auto_restart_delay: Option<Duration>,
 }
 
 impl Default for EngineConfig {
@@ -50,6 +53,7 @@ impl Default for EngineConfig {
             job_timeout: None,
             heartbeat_interval: None,
             heartbeat_failure_threshold: 3,
+            auto_restart_delay: None,
         }
     }
 }
@@ -701,7 +705,7 @@ impl JobSink for EngineSink {
     }
 }
 
-fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
+fn finish_job(inner: &Arc<EngineInner>, slot: &Arc<JobSlot>, outcome: RunOutcome) {
     let outcome =
         if slot.timed_out.load(Ordering::SeqCst) && matches!(outcome, RunOutcome::Cancelled) {
             RunOutcome::Unknown(ErrorInfo::new("job_timeout", "job exceeded its time limit"))
@@ -749,7 +753,64 @@ fn finish_job(inner: &EngineInner, slot: &Arc<JobSlot>, outcome: RunOutcome) {
         }
         device.last_heartbeat_ms = Some(now);
     }
+    let should_restart = worker_crashed && inner.config.auto_restart_delay.is_some();
+    let restart_op = if should_restart {
+        state
+            .devices
+            .get(&slot.device_id)
+            .map(|device| device.op.clone())
+    } else {
+        None
+    };
     slot.done.notify_all();
+    drop(data);
+    drop(state);
+    if let (Some(delay), Some(op)) = (inner.config.auto_restart_delay, restart_op)
+        && worker_crashed
+    {
+        spawn_auto_restart(inner, slot.device_id.clone(), delay, op);
+    }
+}
+
+fn spawn_auto_restart(
+    inner: &Arc<EngineInner>,
+    device_id: DeviceId,
+    delay: Duration,
+    op: Arc<Mutex<()>>,
+) {
+    let weak = Arc::downgrade(inner);
+    thread::spawn(move || {
+        thread::sleep(delay);
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let _guard = op.lock().unwrap();
+        {
+            let mut state = inner.state.lock().unwrap();
+            let Some(slot) = state.devices.get_mut(&device_id) else {
+                return;
+            };
+            if slot.state != DeviceState::Restarting || slot.active_job.is_some() {
+                return;
+            }
+            slot.state = DeviceState::Connecting;
+        }
+        let _ = inner.backend.disconnect(&device_id);
+        let result = inner.backend.connect(&device_id);
+        let mut state = inner.state.lock().unwrap();
+        if let Some(slot) = state.devices.get_mut(&device_id) {
+            match result {
+                Ok(()) => {
+                    slot.state = DeviceState::Ready;
+                    slot.last_heartbeat_ms = Some(now_ms());
+                    state.heartbeat_failures.remove(&device_id);
+                }
+                Err(_) => {
+                    slot.state = DeviceState::Disconnected;
+                }
+            }
+        }
+    });
 }
 
 fn heartbeat_tick(inner: &Arc<EngineInner>) {
