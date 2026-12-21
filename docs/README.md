@@ -1,6 +1,6 @@
 # 开发进度
 
-更新于 2026-12-20 · **P-07f 长期离线策略评测进行中** · **P-08 MaaCore MCP daemon 进行中（maa-tool 核心 + maa-mcp 首版已落地）**。仅使用合成数据，未连接真实游戏。
+更新于 2026-12-21 · **P-07f 已验收** · **P-08 / P-08a 离线与管理控制台能力已全部实现**（含 `maa-tool` 自动重启、`maa-mcp` 只读/受控写 `/admin/*` 与内嵌 HTML 面板、`P8-13` `verify_job_events`）。后续推进依赖 Mac 真机验收与联网升级 `zip`。
 
 从这里查看进度和下一步。操作命令见[项目首页](../README.md)，长期目标见[产品规格](specs/product.md)。[最初的技术规格](../README.txt)保留立项时的需求，后续变更由下方决策记录和分阶段验收表说明。
 
@@ -32,11 +32,11 @@
 | P-07c | 已验收 | [K1–K8](specs/calendar.md) 自动生成每日刷新、活动边界与芯片排班。[新旧样本对照及界面测试](https://github.com/IceChestnut/maa-harness/actions/runs/49830596813)通过 |
 | P-07d | 已验收 | [D1–D6](specs/multiday.md) 将材料缺口与每日上线建议关联。[跨日进度、补齐与重新缺货](../tests/agenda.rs)及 [TUI 任务页](../src/tui/history.rs)通过离线验证 |
 | P-07e | 已验收 | [E1–E7](specs/wake.md) 覆盖理智、基建、固定时刻兜底、跨午夜与信息时效。[4,320 种窗口投影对照](../src/timeline/wake.rs)与[回放一致性验证](../tests/wake_cli.rs)通过 |
-| P-07f | 进行中 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成 |
+| P-07f | 已验收 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成。[10 项评测测试](../tests/evaluation.rs)通过（`aff1e36` CI 测试全绿） |
 | P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（含 PlayCover `maa_start_game`，依赖 `maa-tool`，可切 MaaCoreBackend）；MaaCore 原生薄封装已落地并完成 PlayCover 只读与 StartUp 真机验证；`maa-mcp` 内建资源安装/更新/校验（installer.rs，本地 fixture 测试）；loading 状态、心跳/重连与 Restarting 已补 |
 | P-08a | 进行中 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现，待 CI 与 Mac 实机核验 |
 
-**下一步** 先用可手算的样本验证两组状态隔离与实际模拟收益，再比较多日场景；P-08 下一步：按 P8 验收对照表补齐缺口（P8-4 加载次数、P8-8 跨会话、P8-13 客户端核验）。M2-03 解除前，所有真实作业入口保持关闭。
+**下一步** ① 联网环境将 `crates/maa-mcp/Cargo.toml` 的 `zip` 升至 `>=9.0.5` 并更新 `Cargo.lock` 以消除 `cargo audit` 报错；② Mac 拉取 `main` 验证 `/admin/` 控制台、`asst.log` tail 与实时截图；③ M2-03 用单元素 `copilot_list` 重采三星与理智不足样本并用 `copilot::verify_job_events` 核验。M2-03 解除前，所有真实作业入口保持关闭。
 
 ## 决策索引
 
