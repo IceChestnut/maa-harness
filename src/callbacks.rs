@@ -7,6 +7,8 @@
 //!   treated as the authoritative complete inventory.
 //! - `OperBoxInfo`: progressive `SubTaskExtraInfo` snapshots containing
 //!   `all_opers` and `own_opers`. Only `done: true` is accepted as complete.
+//! - `StageDrops`: per-clear `SubTaskExtraInfo` snapshots from `Fight` tasks
+//!   containing `stage`, `stars`, per-run `drops`, and cumulative `stats`.
 
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -193,4 +195,82 @@ fn find_done_extra_info<'a>(raw_events: &'a [Value], what: &str) -> Option<&'a V
         }
         Some(details)
     })
+}
+
+/// Stage metadata inside a `StageDrops` callback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageRef {
+    #[serde(rename = "stageCode")]
+    pub stage_code: String,
+    #[serde(rename = "stageId")]
+    pub stage_id: String,
+}
+
+/// One dropped item entry inside `StageDrops.details.drops`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropEntry {
+    #[serde(rename = "dropType")]
+    pub drop_type: String,
+    #[serde(rename = "itemId")]
+    pub item_id: String,
+    #[serde(rename = "itemName")]
+    pub item_name: String,
+    pub quantity: u32,
+}
+
+/// Cumulative item stat inside `StageDrops.details.stats`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropStat {
+    #[serde(rename = "addQuantity")]
+    pub add_quantity: u32,
+    #[serde(rename = "itemId")]
+    pub item_id: String,
+    #[serde(rename = "itemName")]
+    pub item_name: String,
+    pub quantity: u32,
+}
+
+/// One battle clear reported by a `SubTaskExtraInfo` (`what == "StageDrops"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageDropRun {
+    pub stage: StageRef,
+    pub stars: u8,
+    #[serde(default)]
+    pub drops: Vec<DropEntry>,
+    #[serde(default)]
+    pub stats: Vec<DropStat>,
+}
+
+/// Extract all `StageDrops` entries from a raw `maa_get_job_events` stream.
+pub fn parse_stagedrops_events(raw_events: &[Value]) -> Result<Vec<StageDropRun>> {
+    let mut runs = Vec::new();
+    for event in raw_events {
+        if event.get("kind").and_then(Value::as_str) != Some("SubTaskExtraInfo") {
+            continue;
+        }
+        let Some(payload) = event.get("payload") else {
+            continue;
+        };
+        if payload.get("what").and_then(Value::as_str) != Some("StageDrops") {
+            continue;
+        }
+        let details = payload
+            .get("details")
+            .ok_or("StageDrops 缺少字段 details")?;
+        let run: StageDropRun = serde_json::from_value(details.clone())?;
+        runs.push(run);
+    }
+    Ok(runs)
+}
+
+/// Sum per-run `drops` across `StageDrops` events keyed by `item_id` for
+/// incremental inventory accounting (`P-09` rule 6).
+pub fn sum_stagedrops(runs: &[StageDropRun]) -> BTreeMap<String, u32> {
+    let mut totals = BTreeMap::new();
+    for run in runs {
+        for drop in &run.drops {
+            *totals.entry(drop.item_id.clone()).or_insert(0u32) += drop.quantity;
+        }
+    }
+    totals
 }

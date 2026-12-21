@@ -1,5 +1,7 @@
 use maa_harness::{
-    callbacks::{parse_depot_events, parse_operbox_events},
+    callbacks::{
+        parse_depot_events, parse_operbox_events, parse_stagedrops_events, sum_stagedrops,
+    },
     matching::{self, Status},
 };
 use serde_json::json;
@@ -215,6 +217,57 @@ fn operbox_converts_into_matching_input_without_guessing_mastery() {
 }
 
 #[test]
+fn stagedrops_parser_reads_runs_and_sums_incremental_drops() {
+    let events = vec![
+        json!({
+            "kind": "SubTaskExtraInfo",
+            "payload": {
+                "what": "StageDrops",
+                "details": {
+                    "stage": { "stageCode": "1-7", "stageId": "main_01-07" },
+                    "stars": 3,
+                    "drops": [
+                        { "dropType": "EXP_LMB_DROP", "itemId": "4001", "itemName": "龙门币", "quantity": 72 },
+                        { "dropType": "NORMAL_DROP", "itemId": "30012", "itemName": "固源岩", "quantity": 1 }
+                    ],
+                    "stats": [
+                        { "addQuantity": 1, "itemId": "30012", "itemName": "固源岩", "quantity": 1 },
+                        { "addQuantity": 72, "itemId": "4001", "itemName": "龙门币", "quantity": 72 }
+                    ]
+                }
+            }
+        }),
+        json!({
+            "kind": "SubTaskExtraInfo",
+            "payload": {
+                "what": "StageDrops",
+                "details": {
+                    "stage": { "stageCode": "1-7", "stageId": "main_01-07" },
+                    "stars": 3,
+                    "drops": [
+                        { "dropType": "EXP_LMB_DROP", "itemId": "4001", "itemName": "龙门币", "quantity": 72 },
+                        { "dropType": "NORMAL_DROP", "itemId": "30012", "itemName": "固源岩", "quantity": 2 }
+                    ],
+                    "stats": [
+                        { "addQuantity": 2, "itemId": "30012", "itemName": "固源岩", "quantity": 3 },
+                        { "addQuantity": 72, "itemId": "4001", "itemName": "龙门币", "quantity": 144 }
+                    ]
+                }
+            }
+        }),
+    ];
+
+    let runs = parse_stagedrops_events(&events).unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].stage.stage_code, "1-7");
+    assert_eq!(runs[1].stars, 3);
+
+    let totals = sum_stagedrops(&runs);
+    assert_eq!(totals.get("30012"), Some(&3));
+    assert_eq!(totals.get("4001"), Some(&144));
+}
+
+#[test]
 #[ignore = "requires local .work/admin-validation real callback samples"]
 fn parses_local_real_depot_and_operbox_samples() {
     let read_events = |path: &str| -> Vec<serde_json::Value> {
@@ -240,4 +293,11 @@ fn parses_local_real_depot_and_operbox_samples() {
     let report = matching::analyze(input.to_string().as_bytes(), &[])
         .expect("real operbox converts to valid matching input");
     assert!(report.plans.is_empty());
+
+    let fight_events = read_events(".work/admin-validation/handoff-events-job-4.json");
+    let runs = parse_stagedrops_events(&fight_events).expect("stagedrops parses");
+    assert_eq!(runs.len(), 3);
+    let totals = sum_stagedrops(&runs);
+    assert_eq!(totals.get("30012"), Some(&4));
+    assert_eq!(totals.get("4001"), Some(&216));
 }
