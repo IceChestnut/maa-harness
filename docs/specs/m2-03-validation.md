@@ -67,3 +67,13 @@
 本轮补采到「三星候选」与「理智不足」两类真实样本；**未采**「非三星」「中断」。`verify_job_events` 已兼容真实回调噪声（见上）。`allow_copilot` 默认门禁**暂不放开**：仍需补齐另外两类样本后再更新 m2-maacore 的 M2-03 证据与解禁。
 
 原始文件（`.work/admin-validation/`）：`handoff-copilot-events.json`、`handoff-copilot-lowsanity-events.json`、`verify-job-3.json`、`screen-after-lowsanity.png` 等。`job-1..job-5` 的提交/终态分别见 `handoff-*-submit.json` / `handoff-*-final.json`。
+
+## 2026-12-21 21:20–21:36 · 1-1 非三星样本（用户协助）
+
+用户建议用 1-1（允许漏 10 只怪）并在最后几只怪时手动撤掉干员：既不会失败、也不会三星。取 PRTS 37698 的 1-1 作业（单「山」：SpeedUp → Deploy 山 [5,3] Left → SkillDaemon；`copilot-1-1/prts-37698.json`）。
+
+- 先 `Fight 1-1 ×1` 导航到 1-1 关卡界面（sanity 37→31，job-1 succeeded 270260ms，136 events），用 PlayTools 触摸 (1150,590) 把「代理指挥」关成空框；第一次 Copilot 因把消息和提交挤在一起，用户没来得及撤（job-2 succeeded 111123ms、38 events：seq 26 `SubTaskCompleted StageDrops-Stars-3` → `verify_job_events` = `candidate_3star`）——弃作非三星，反证 1-1 的普通三星仍是 candidate。
+- 重新点 1-1 节点回详情页（「代理指挥」保持空框，sanity 26/210），用户回复「开始」后提交 job-3（同参数，`idempotency_key=m2-03-handoff-copilot-list-non3star-2`）：**failed `task_chain_error` 118660ms，26 events**。用户在最后几只怪时手动撤退干员，`screen-after-non3star-attempt2.png` 是「行动结束」结算：2 个亮星 + 1 个灰星（二星）。
+- 事件 seq：1 `TaskChainStart` → 3 `CopilotListLoadTaskFileSuccess`（main_01-01）→ ... → 24 `SubTaskCompleted EndOfAction`（之后不再匹配 `StageDrops-Stars-3`）→ 25 `SubTaskError`（first `Copilot@WaitUntilEndOfAction`）→ 26 `TaskChainError`。全程无 `StageDrops-Stars-*` 完成事件，无 `StoneConfirm`/`UseStone` 关键字。
+- `verify_job_events("playcover", 3, "main_01-01", <file>, &events)` → `{"evidence":"unconfirmed","reason":"interrupted","event_number":24}`，**不是 candidate_3star**。
+- 状态：至此已采「三星候选」「非三星」「理智不足」；**剩「中断」未采**，`allow_copilot` 默认门禁仍关闭。
