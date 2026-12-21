@@ -45,11 +45,11 @@
 
 ## 已落地的输入闸门（maa-mcp）
 
-在拿到 A/B 的保障之前，先挡住客户端入口（`crates/maa-mcp/src/server.rs` 的 `apply_task_guards`）：
+2026-12-20 在拿到 A/B 的保障之前，先挡住客户端入口（`crates/maa-mcp/src/server.rs` 的 `apply_task_guards`）。**2026-12-21 M2-03 验收后已放开默认门禁。**
 
-- `ServerConfig.allow_copilot` 默认 `false`；任何任务类型名含 `copilot`（不区分大小写，`Copilot`、`SSSCopilot` 等）直接 `INVALID_PARAMS` 拒绝。CLI 不暴露该开关，M2-03 解除前保持默认。
+- **已放开：`ServerConfig.allow_copilot` 默认 `true`，CLI `Options` 默认同；Copilot 族不再需要 `--allow-copilot`（该 flag 兼容保留）。显式 `allow_copilot=false` 仍可恢复拒绝闸门。** 2026-12-20 验收前默认 `false`：任务类型名含 `copilot`（不区分大小写）直接 `INVALID_PARAMS` 拒绝。
 - `Fight` 的 `stone` 强制为整数 `0`（缺省/`null` 时写入 `{"stone":0}`）；传非 0 值直接 `INVALID_PARAMS`，不静默改写。
-- 测试：`crates/maa-mcp/tests/mcp.rs::m2_03_gate_blocks_copilot_by_default_and_forces_fight_stone_zero`。
+- 测试：`crates/maa-mcp/tests/mcp.rs::m2_03_copilot_allowed_by_default_and_gate_can_still_be_closed`。
 
 ## 待做
 
@@ -62,4 +62,4 @@
 
 ## 实机验收结论（2026-12-21）
 
-四类真实样本（三星候选、1-1 非三星二星、理智不足、中断）已补齐并通过 [m2-03-validation.md](m2-03-validation.md)：全部样本无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石 87 前后不变；只有三星候选为 `candidate_3star`，其余均 `unconfirmed`。**M2-03 已验收**；是否把 `allow_copilot` 默认门禁放开待定。
+四类真实样本（三星候选、1-1 非三星二星、理智不足、中断）已补齐并通过 [m2-03-validation.md](m2-03-validation.md)：全部样本无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石 87 前后不变；只有三星候选为 `candidate_3star`，其余均 `unconfirmed`。**M2-03 已验收**；2026-12-21 已放开 `allow_copilot` 默认门禁。

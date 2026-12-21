@@ -7,7 +7,7 @@
 | 模块 | 已完成（离线 / mock / CI） | 待 Mac / 联网验收 |
 | --- | --- | --- |
 | `crates/maa-tool` | 设备状态机、独占租约、幂等、`Engine::list_jobs()`、心跳重连、worker 崩溃自动重启（`auto_restart_delay`）、`MaaCoreBackend` 薄封装与 mock 契约测试 | 真实长跑稳定性、崩溃/断线重连实机演练 |
-| `crates/maa-mcp` | Streamable HTTP `/mcp`（11 工具）、M2-03 输入闸门（`allow_copilot=false`、`Fight stone=0`）、PlayCover `maa_start_game`、`installer`、`P-08a` 全三阶段 `/healthz` + `/admin/*`（只读诊断 + `--admin-write-token` 受控写操作 + 内嵌 HTML 控制台 `GET /admin/`） | `zip` 升级消除 `cargo audit` 红灯、`/admin/` 控制台实机核验、`installer` 真实下载 |
+| `crates/maa-mcp` | Streamable HTTP `/mcp`（11 工具）、M2-03 已验收（Copilot 默认放开、`Fight stone=0`）、PlayCover `maa_start_game`、`installer`、`P-08a` 全三阶段 `/healthz` + `/admin/*`（只读诊断 + `--admin-write-token` 受控写操作 + 内嵌 HTML 控制台 `GET /admin/`） | `zip` 升级消除 `cargo audit` 红灯、`/admin/` 控制台实机核验、`installer` 真实下载 |
 | `maa-harness` | M0/M1/M2-01/M2-02a/M2-04a/M2-05a/P-06/P-07a~f 全部验收；`P8-13`（`copilot::verify_job_events`）；`P-09` 活动/周期/公招/养成提醒规则（`src/rules.rs`）；静默循环检测器（`src/stall.rs`）；企鹅物流快照排序器（`src/penguin.rs`）；LLM 预算感知与软着陆（`src/llm.rs`）；真实 LLM + Mock 后端 3 场景实测通过 | 真实 `Depot`/`OperBox` 回调采样、M2-03 解禁验收、日常链整链复测 |
 
 ---
@@ -67,7 +67,7 @@ maa-mcp \
 3. **核验原始事件**：从 `maa_get_job_events` 拉取全部事件，保存 JSON 并用 `maa_harness::copilot::verify_job_events` 核验：
    - [x] 确认出现有序序列：`TaskChainStart` → `CopilotListLoadTaskFileSuccess` → `SubTaskCompleted (StageDrops-Stars-3)` → `TaskChainCompleted`（可选单个尾部 `AllTasksCompleted`）。（2026-12-21 job-3，`verify_job_events` → `candidate_3star`）
    - [x] 刷到理智不足（`<5`）后以 `stone: 0` 再跑一次 Copilot：确认无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石数量不变，弹窗未被确认。（2026-12-21 job-5，理智 2/210）
-   - [x] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。（2026-12-21 四类样本齐全：三星候选、1-1 非三星二星、理智不足、中断；M2-03 已验收；默认门禁待定）
+   - [x] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。（2026-12-21 四类样本齐全：三星候选、1-1 非三星二星、理智不足、中断；M2-03 已验收；用户确认后已放开默认门禁）
 
 ---
 

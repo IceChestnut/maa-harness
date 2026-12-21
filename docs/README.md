@@ -21,7 +21,7 @@
 | M2-01 | 已验收 | [V1–V5 合成回放](../tests/copilot.rs)区分普通关三星候选与证据不足，不写游戏状态。[开发分支测试与 Clippy](https://github.com/IceChestnut/maa-harness/actions/runs/49595595996)通过 |
 | M2-02a | 已验收 | [W1–W5 子进程测试](../tests/worker.rs)和[协议边界测试](../src/worker.rs)通过，[开发分支记录](https://github.com/IceChestnut/maa-harness/actions/runs/49599342054) |
 | M2-02b | 进行中 | 真实库 v6.23.4 加载、资源、PlayCover 连接、截图及单个 StartUp 开始唤醒通过（2026-12-20）；回调转发 28 条已核；失败路径（缺库/资源加载失败/连接超时/启动失败）mock 覆盖；真实 Copilot 作业仍受 M2-03 门禁阻塞；普通日常链路可独立验证 |
-| M2-03 | 已验收 | 固定版本的 Copilot 具备可验证的禁碎石保障（fork `stone-guard-6ee63e2` 的 stone 参数 + `set_times_limit`）；[禁碎石可达性审计](specs/m2-03-stone-audit.md) 与 maa-mcp 输入闸门已落地；[实机验证记录](specs/m2-03-validation.md)：2026-12-21 四类样本齐全——三星候选（`candidate_3star`）、1-1 非三星二星（用户撤干员，`unconfirmed`）、理智不足（无 StoneConfirm、源石 87 不变、弹窗未确认）、中断（cancel 后 `TaskChainStopped`，`unconfirmed`）；默认门禁待定 |
+| M2-03 | 已验收 | 固定版本的 Copilot 具备可验证的禁碎石保障（fork `stone-guard-6ee63e2` 的 stone 参数 + `set_times_limit`）；[禁碎石可达性审计](specs/m2-03-stone-audit.md) 与 maa-mcp 输入闸门已落地；[实机验证记录](specs/m2-03-validation.md)：2026-12-21 四类样本齐全——三星候选（`candidate_3star`）、1-1 非三星二星（用户撤干员，`unconfirmed`）、理智不足（无 StoneConfirm、源石 87 不变、弹窗未确认）、中断（cancel 后 `TaskChainStopped`，`unconfirmed`）；默认门禁已放开（`allow_copilot` 默认 true） |
 | M2-04a | 已验收 | [C1–C5 临时文件测试](../src/switch.rs)与[回滚续跑测试](../tests/switch.rs)通过，演练确认回滚后无需重打 |
 | M2-04b | 待办 | 明确真实配置归属、实际生效的任务、代理与导航条件 |
 | M2-05a | 已验收 | [B1–B7](specs/m2-box.md) 覆盖整队匹配、排序、历史排除和单人养成试算。[343 种组合](../tests/matching.rs)与穷举结果一致，[修改练度](../tests/box_report.rs)后新增作业与报告一致 |

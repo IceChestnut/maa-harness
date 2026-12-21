@@ -195,7 +195,7 @@ fn admin_overview_devices_jobs_and_events_work_with_filters() {
 
     let overview = body_json(&req(&server, "GET", "/admin/overview", &[]));
     assert_eq!(overview["loading_state"], "ready");
-    assert_eq!(overview["guards"]["allow_copilot"], false);
+    assert_eq!(overview["guards"]["allow_copilot"], true);
     assert_eq!(overview["guards"]["fight_stone_locked"], true);
     assert_eq!(overview["device_total"], 1);
     assert_eq!(overview["job_total"], 1);

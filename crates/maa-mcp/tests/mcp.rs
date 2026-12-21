@@ -718,7 +718,8 @@ fn job_queries_survive_a_new_mcp_session() {
 }
 
 #[test]
-fn m2_03_gate_blocks_copilot_by_default_and_forces_fight_stone_zero() {
+fn m2_03_copilot_allowed_by_default_and_gate_can_still_be_closed() {
+    assert!(ServerConfig::default().allow_copilot);
     let server = make_server(ServerConfig::default());
     let session = initialize(&server);
     assert_eq!(
@@ -731,25 +732,28 @@ fn m2_03_gate_blocks_copilot_by_default_and_forces_fight_stone_zero() {
         false
     );
 
-    for (task_type, key) in [
-        ("Copilot", "copilot-blocked"),
-        ("SSSCopilot", "ssscopilot-blocked"),
-    ] {
-        let blocked = call(
-            &server,
-            &session,
-            "maa_submit_job",
-            json!({
-                "device_id": "emu-1",
-                "tasks": [{"type": task_type, "params": {"filename": "x.json"}}],
-                "idempotency_key": key
-            }),
-        );
-        assert_eq!(blocked["result"]["isError"], true, "{task_type}");
-        let body = text_content(&blocked);
-        assert_eq!(body["code"], "INVALID_PARAMS");
-        assert!(body["message"].as_str().unwrap().contains("M2-03"));
-    }
+    // M2-03 accepted: the Copilot family is accepted with no opt-in flag.
+    let allowed = call(
+        &server,
+        &session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Copilot", "params": {"filename": "x.json"}}],
+            "idempotency_key": "copilot-default"
+        }),
+    );
+    assert_eq!(allowed["result"]["isError"], false);
+    let allowed_job = text_content(&allowed)["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = call(
+        &server,
+        &session,
+        "maa_wait_job",
+        json!({"job_id": allowed_job, "timeout_ms": 5000}),
+    );
 
     // Fight with no stone parameter: the submitted task gets stone = 0.
     let submitted = call(
@@ -809,31 +813,38 @@ fn m2_03_gate_blocks_copilot_by_default_and_forces_fight_stone_zero() {
     );
     assert_eq!(zero["result"]["isError"], false);
 
-    // Server-side opt-in unblocks the Copilot family (for later M2-03 work).
-    let config = ServerConfig {
-        allow_copilot: true,
+    // Explicit allow_copilot=false still restores the old gate.
+    let closed = ServerConfig {
+        allow_copilot: false,
         ..ServerConfig::default()
     };
-    let allowed_server = make_server(config);
-    let allowed_session = initialize(&allowed_server);
+    let closed_server = make_server(closed);
+    let closed_session = initialize(&closed_server);
     assert_eq!(
         call(
-            &allowed_server,
-            &allowed_session,
+            &closed_server,
+            &closed_session,
             "maa_connect",
             json!({"device_id": "emu-1"})
         )["result"]["isError"],
         false
     );
-    let allowed = call(
-        &allowed_server,
-        &allowed_session,
-        "maa_submit_job",
-        json!({
-            "device_id": "emu-1",
-            "tasks": [{"type": "Copilot", "params": {"filename": "x.json"}}],
-            "idempotency_key": "copilot-opt-in"
-        }),
-    );
-    assert_eq!(allowed["result"]["isError"], false);
+    for (task_type, key) in [
+        ("Copilot", "copilot-closed"),
+        ("SSSCopilot", "ssscopilot-closed"),
+    ] {
+        let blocked = call(
+            &closed_server,
+            &closed_session,
+            "maa_submit_job",
+            json!({
+                "device_id": "emu-1",
+                "tasks": [{"type": task_type, "params": {"filename": "x.json"}}],
+                "idempotency_key": key
+            }),
+        );
+        assert_eq!(blocked["result"]["isError"], true, "{task_type}");
+        let body = text_content(&blocked);
+        assert_eq!(body["code"], "INVALID_PARAMS");
+    }
 }

@@ -17,3 +17,5 @@
 结论：交接文档 §3 的 5 项检查全部通过（2026-12-21）。
 
 原始文件（未入库）：`.work/admin-validation/report.json`、`screenshot-1.png`、`screen-after-startup.png`、`screen-after-fight1.png`、`screen-after-toggle2.png`、`screen-after-lowsanity.png` 等。
+
+注：本记录采集于 M2-03 验收前，因此 `guards.allow_copilot=false`；2026-12-21 晚 M2-03 验收后默认 `allow_copilot` 已改为 `true`（见 [m2-03-validation.md](m2-03-validation.md)）。

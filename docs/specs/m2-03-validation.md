@@ -96,4 +96,4 @@
 | 理智不足（1-7，2/210） | job-5 | failed task_chain_error 22926ms，13 events | `unconfirmed` / `interrupted` |
 | 中断（1-1，30s 时 cancel） | job-1 | cancelled 30288ms，21 events | `unconfirmed` / `interrupted` |
 
-所有样本的原始事件中 `StoneConfirm`/`UseStone` 的 `SubTaskStart` 为 0 条；源石 87 前后不变；理智不足弹窗未被确认。**四类样本齐全，M2-03 实机验证完成，M2-03 已验收**。默认 `allow_copilot` 门禁是否放开待定。
+所有样本的原始事件中 `StoneConfirm`/`UseStone` 的 `SubTaskStart` 为 0 条；源石 87 前后不变；理智不足弹窗未被确认。**四类样本齐全，M2-03 实机验证完成，M2-03 已验收**。2026-12-21 经用户确认放开默认门禁：`ServerConfig::default().allow_copilot = true`（`main.rs` 的 `Options` 默认同）；显式 `allow_copilot=false` 仍可收回；`--allow-copilot` 兼容保留；`Fight stone=0` 不变。

@@ -73,8 +73,8 @@ pub struct ServerConfig {
     /// Optional bearer token for mutating `/admin/*` endpoints (`POST`/`PATCH`).
     /// A read-only `admin_token` cannot call mutating admin endpoints.
     pub admin_write_token: Option<String>,
-    /// M2-03 gate: Copilot-family tasks stay disabled until the stone-safety
-    /// proof is accepted. Not exposed on the CLI while M2-03 is blocked.
+    /// Copilot-family gate. M2-03 was accepted on 2026-12-21, so Copilot-family
+    /// tasks are enabled by default; set to false to restore the old gate.
     pub allow_copilot: bool,
 }
 
@@ -93,7 +93,7 @@ impl Default for ServerConfig {
             playcover_launchers: HashMap::new(),
             admin_token: None,
             admin_write_token: None,
-            allow_copilot: false,
+            allow_copilot: true,
         }
     }
 }
@@ -1383,9 +1383,9 @@ impl Server {
 
     /// M2-03 input gates applied before a job reaches the engine:
     ///
-    /// - Copilot-family tasks (`Copilot`, `SSSCopilot`, ...) are rejected
-    ///   unless the server opted in with `allow_copilot`; the stone-safety
-    ///   proof for Copilot is still open.
+    /// - Copilot-family tasks (`Copilot`, `SSSCopilot`, ...) are accepted by
+    ///   default since M2-03 was accepted (2026-12-21); setting
+    ///   `allow_copilot = false` restores the old reject gate.
     /// - `Fight` gets `stone` forced to the integer 0; any other value is
     ///   rejected instead of being silently rewritten.
     fn apply_task_guards(&self, mut tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, ToolError> {
@@ -1394,7 +1394,7 @@ impl Server {
                 && !self.inner.config.allow_copilot
             {
                 return Err(ToolError::InvalidParams(format!(
-                    "{} is disabled until M2-03 stone safety is proven (allow_copilot=false)",
+                    "{} is disabled by server configuration (allow_copilot=false)",
                     task.task_type
                 )));
             }
