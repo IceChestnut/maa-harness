@@ -696,3 +696,36 @@ fn heartbeat_failure_marks_active_job_unknown() {
         DeviceState::Reconnecting
     );
 }
+
+#[test]
+fn list_jobs_returns_newest_first_and_prunes_expired() {
+    let backend = Arc::new(FakeBackend::new(&["emu-1"]));
+    let config = EngineConfig {
+        job_retention: Duration::from_millis(60),
+        ..EngineConfig::default()
+    };
+    let engine = Engine::with_config(backend, config).unwrap();
+    let device = DeviceId::new("emu-1");
+    engine.connect(&device).unwrap();
+
+    let first = engine
+        .submit(&device, vec![task("StartUp")], "k-1")
+        .unwrap();
+    engine
+        .wait_job(&first.job_id, Duration::from_secs(2))
+        .unwrap();
+    let second = engine
+        .submit(&device, vec![task("Recruit")], "k-2")
+        .unwrap();
+    engine
+        .wait_job(&second.job_id, Duration::from_secs(2))
+        .unwrap();
+
+    let jobs = engine.list_jobs();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].job_id, second.job_id);
+    assert_eq!(jobs[1].job_id, first.job_id);
+
+    thread::sleep(Duration::from_millis(80));
+    assert!(engine.list_jobs().is_empty());
+}

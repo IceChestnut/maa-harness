@@ -535,6 +535,22 @@ impl Engine {
         Ok(self.slot(job_id)?.snapshot())
     }
 
+    /// Snapshot all retained jobs, newest first. Also prunes expired records.
+    pub fn list_jobs(&self) -> Vec<JobStatus> {
+        let slots: Vec<Arc<JobSlot>> = {
+            let mut state = self.inner.state.lock().unwrap();
+            prune_expired(&mut state, &self.inner.config);
+            state.jobs.values().cloned().collect()
+        };
+        let mut jobs: Vec<JobStatus> = slots.into_iter().map(|slot| slot.snapshot()).collect();
+        jobs.sort_by(|a, b| {
+            b.created_at_ms
+                .cmp(&a.created_at_ms)
+                .then_with(|| b.job_id.cmp(&a.job_id))
+        });
+        jobs
+    }
+
     pub fn wait_job(&self, job_id: &JobId, timeout: Duration) -> Result<WaitResult, ToolError> {
         let slot = self.slot(job_id)?;
         let started = Instant::now();

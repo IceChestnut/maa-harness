@@ -21,6 +21,7 @@ struct Options {
     listen: String,
     devices: Vec<String>,
     tokens: Vec<AccessToken>,
+    admin_token: Option<String>,
     origins: Vec<String>,
     audit_log: Option<PathBuf>,
     instance_lock: Option<PathBuf>,
@@ -36,6 +37,7 @@ struct Options {
 fn usage() -> &'static str {
     "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
+                    \x20             [--admin-token TOKEN]\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
                     \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
                     \x20             [--allow-copilot]  (M2-03 controlled validation only; default off)\n\
@@ -48,6 +50,7 @@ fn parse_args() -> Result<Options, String> {
         listen: DEFAULT_BIND.into(),
         devices: Vec::new(),
         tokens: Vec::new(),
+        admin_token: None,
         origins: Vec::new(),
         audit_log: None,
         instance_lock: None,
@@ -73,6 +76,7 @@ fn parse_args() -> Result<Options, String> {
             "--readonly-token" => options
                 .tokens
                 .push(AccessToken::new(value("--readonly-token")?, true)),
+            "--admin-token" => options.admin_token = Some(value("--admin-token")?),
             "--origin" => options.origins.push(value("--origin")?),
             "--audit-log" => options.audit_log = Some(PathBuf::from(value("--audit-log")?)),
             "--instance-lock" => {
@@ -302,8 +306,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     let mut config = ServerConfig {
         tokens: options.tokens,
+        admin_token: options.admin_token,
         allowed_origins: options.origins,
         audit_log: options.audit_log,
+        maacore_log: options
+            .core_user_dir
+            .as_ref()
+            .map(|dir| dir.join("debug").join("asst.log")),
+        install_root: Some(default_install_root()),
         allow_copilot: options.allow_copilot,
         ..ServerConfig::default()
     };
@@ -311,6 +321,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.playcover_launchers.insert(device, launch);
     }
     let server = Server::new(engine, config);
+    server.log(
+        "info",
+        format!("maa-mcp starting on http://{}/mcp", options.listen),
+    );
     if pending_core.is_some() {
         server.set_loading_state("loading");
     }
@@ -332,11 +346,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Err(error) => {
                     eprintln!("maa-mcp: failed to start MaaCore engine: {error}");
+                    loading_server.log("error", format!("failed to start MaaCore engine: {error}"));
                     loading_server.set_loading_state(format!("failed: {error}"));
                 }
             },
             Err(error) => {
                 eprintln!("maa-mcp: failed to load MaaCore: {error}");
+                loading_server.log("error", format!("failed to load MaaCore: {error}"));
                 loading_server.set_loading_state(format!("failed: {error}"));
             }
         });

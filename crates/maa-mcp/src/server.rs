@@ -5,19 +5,22 @@
 //! and has no need for a web framework. State (devices, jobs, leases, events)
 //! lives in [`maa_tool::Engine`]; this file is only the MCP-facing adapter.
 
-use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::{self, Read, Write};
+use std::collections::{HashMap, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use maa_tool::{DeviceId, DeviceState, Engine, JobId, TaskSpec, ToolError};
+use maa_tool::{
+    DeviceId, DeviceState, Engine, JobId, JobState, MAX_EVENTS_PER_PAGE, TaskSpec, ToolError,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::installer::InstallPaths;
 use crate::launcher::{GameLauncher, PlayCoverLaunchConfig, PlayCoverLauncher, is_open};
 use crate::protocol;
 
@@ -55,8 +58,18 @@ pub struct ServerConfig {
     pub max_wait_job_ms: u64,
     /// Optional JSONL audit log path.
     pub audit_log: Option<PathBuf>,
+    /// Optional server-side path to MaaCore's `asst.log` for read-only tailing.
+    pub maacore_log: Option<PathBuf>,
+    /// Optional server-side install root (contains `install.json`) for `/admin/install`.
+    pub install_root: Option<PathBuf>,
+    /// Maximum number of entries retained in the in-memory daemon log ring buffer.
+    pub max_daemon_logs: usize,
     /// Per-device PlayCover launch configuration (server-side only).
     pub playcover_launchers: HashMap<String, PlayCoverLaunchConfig>,
+    /// Optional bearer token for read-only `/admin/*` endpoints.
+    /// When empty and `tokens` is non-empty, `/admin/*` rejects requests to
+    /// avoid exposing the admin plane without authentication.
+    pub admin_token: Option<String>,
     /// M2-03 gate: Copilot-family tasks stay disabled until the stone-safety
     /// proof is accepted. Not exposed on the CLI while M2-03 is blocked.
     pub allow_copilot: bool,
@@ -71,7 +84,11 @@ impl Default for ServerConfig {
             default_wait_job_ms: 10_000,
             max_wait_job_ms: 60_000,
             audit_log: None,
+            maacore_log: None,
+            install_root: None,
+            max_daemon_logs: 500,
             playcover_launchers: HashMap::new(),
+            admin_token: None,
             allow_copilot: false,
         }
     }
@@ -140,9 +157,11 @@ pub struct Server {
 struct ServerInner {
     engine: Mutex<Engine>,
     config: ServerConfig,
+    started_at: Instant,
     sessions: Mutex<HashMap<String, ()>>,
     next_session: AtomicU64,
     loading_state: Mutex<String>,
+    daemon_logs: Mutex<VecDeque<Value>>,
     launcher: Arc<dyn GameLauncher>,
     device_ops: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
@@ -161,9 +180,11 @@ impl Server {
             inner: Arc::new(ServerInner {
                 engine: Mutex::new(engine),
                 config,
+                started_at: Instant::now(),
                 sessions: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(0),
                 loading_state: Mutex::new("ready".into()),
+                daemon_logs: Mutex::new(VecDeque::new()),
                 launcher,
                 device_ops: Mutex::new(HashMap::new()),
             }),
@@ -180,9 +201,29 @@ impl Server {
             .clone()
     }
 
+    /// Append one structured entry to the in-memory daemon log ring buffer.
+    pub fn log(&self, level: &str, message: impl Into<String>) {
+        let cap = self.inner.config.max_daemon_logs;
+        if cap == 0 {
+            return;
+        }
+        let entry = json!({
+            "ts_ms": now_ms(),
+            "level": level,
+            "message": message.into(),
+        });
+        let mut logs = self.inner.daemon_logs.lock().unwrap();
+        while logs.len() >= cap {
+            logs.pop_front();
+        }
+        logs.push_back(entry);
+    }
+
     /// Reflect a non-ready resource loading state in `maa_get_capabilities`.
     pub fn set_loading_state(&self, state: impl Into<String>) {
-        *self.inner.loading_state.lock().unwrap() = state.into();
+        let state = state.into();
+        self.log("info", format!("loading_state -> {state}"));
+        *self.inner.loading_state.lock().unwrap() = state;
     }
 
     /// Replace the engine after a background MaaCore resource load finishes.
@@ -201,7 +242,17 @@ impl Server {
     /// Dispatch one parsed HTTP request. This is the testable seam: callers
     /// never need a socket to exercise the MCP protocol.
     pub fn handle(&self, request: &HttpRequest) -> HttpResponse {
-        if request.path != "/mcp" {
+        let (route, query) = request
+            .path
+            .split_once('?')
+            .unwrap_or((request.path.as_str(), ""));
+        if route == "/healthz" {
+            return self.handle_healthz(request);
+        }
+        if route.starts_with("/admin/") {
+            return self.handle_admin(route, query, request);
+        }
+        if route != "/mcp" {
             return HttpResponse::text(404, "not found");
         }
         match request.method.as_str() {
@@ -211,6 +262,490 @@ impl Server {
                 .with_header("Allow", "POST, DELETE"),
             _ => HttpResponse::text(405, "method not allowed").with_header("Allow", "POST, DELETE"),
         }
+    }
+
+    fn handle_healthz(&self, request: &HttpRequest) -> HttpResponse {
+        if request.method != "GET" {
+            return HttpResponse::text(405, "method not allowed").with_header("Allow", "GET");
+        }
+        let loading = self.inner.loading_state.lock().unwrap().clone();
+        HttpResponse::json(
+            200,
+            json!({
+                "ok": true,
+                "daemon_version": protocol::SERVER_VERSION,
+                "loading_state": loading,
+            }),
+        )
+    }
+
+    fn handle_admin(&self, route: &str, query: &str, request: &HttpRequest) -> HttpResponse {
+        if !self.origin_allowed(request) {
+            return admin_error(403, "FORBIDDEN_ORIGIN", "origin is not allowed");
+        }
+        if request.method != "GET" {
+            return admin_error(
+                405,
+                "METHOD_NOT_ALLOWED",
+                "only GET is supported on /admin/*",
+            )
+            .with_header("Allow", "GET");
+        }
+        if let Err(response) = self.authenticate_admin(request) {
+            return response;
+        }
+        let params = parse_query(query);
+        match route {
+            "/admin/overview" => self.admin_overview(),
+            "/admin/devices" => self.admin_devices(),
+            "/admin/jobs" => self.admin_list_jobs(&params),
+            "/admin/logs/audit" => self.admin_audit_log(&params),
+            "/admin/logs/maacore" => self.admin_maacore_log(&params),
+            "/admin/logs/daemon" => self.admin_daemon_log(&params),
+            "/admin/install" => self.admin_install(),
+            "/admin/config" => self.admin_config(),
+            _ => {
+                if let Some(rest) = route.strip_prefix("/admin/devices/")
+                    && let Some(device_id) = rest.strip_suffix("/screenshot")
+                    && !device_id.is_empty()
+                    && !device_id.contains('/')
+                {
+                    return self.admin_device_screenshot(device_id);
+                }
+                if let Some(rest) = route.strip_prefix("/admin/jobs/") {
+                    if let Some(job_id) = rest.strip_suffix("/events") {
+                        if !job_id.is_empty() && !job_id.contains('/') {
+                            return self.admin_job_events(job_id, &params);
+                        }
+                    } else if !rest.is_empty() && !rest.contains('/') {
+                        return self.admin_get_job(rest);
+                    }
+                }
+                admin_error(404, "NOT_FOUND", "unknown admin endpoint")
+            }
+        }
+    }
+
+    fn authenticate_admin(&self, request: &HttpRequest) -> Result<(), HttpResponse> {
+        if let Some(expected) = self.inner.config.admin_token.as_deref() {
+            if bearer_token(request) == Some(expected) {
+                return Ok(());
+            }
+            return Err(
+                admin_error(401, "UNAUTHORIZED", "valid admin bearer token required")
+                    .with_header("WWW-Authenticate", "Bearer"),
+            );
+        }
+        if !self.inner.config.tokens.is_empty() {
+            return Err(admin_error(
+                401,
+                "ADMIN_TOKEN_REQUIRED",
+                "admin_token must be configured when MCP tokens are enabled",
+            )
+            .with_header("WWW-Authenticate", "Bearer"));
+        }
+        Ok(())
+    }
+
+    fn admin_overview(&self) -> HttpResponse {
+        let loading = self.inner.loading_state.lock().unwrap().clone();
+        let engine = self.engine();
+        let devices = engine.devices();
+        let jobs = engine.list_jobs();
+        let mut device_counts: HashMap<String, usize> = HashMap::new();
+        for device in &devices {
+            let key = serde_json::to_value(device.state)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".into());
+            *device_counts.entry(key).or_insert(0) += 1;
+        }
+        let mut job_counts: HashMap<String, usize> = HashMap::new();
+        for job in &jobs {
+            let key = serde_json::to_value(job.state)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".into());
+            *job_counts.entry(key).or_insert(0) += 1;
+        }
+        let capabilities = if loading == "ready" {
+            let caps = engine.capabilities();
+            json!({
+                "core_version": caps.core_version,
+                "resource_version": caps.resource_version,
+                "task_types": caps.task_types,
+            })
+        } else {
+            json!({
+                "core_version": Value::Null,
+                "resource_version": Value::Null,
+                "task_types": [],
+            })
+        };
+        HttpResponse::json(
+            200,
+            json!({
+                "daemon_version": protocol::SERVER_VERSION,
+                "uptime_ms": self.inner.started_at.elapsed().as_millis() as u64,
+                "loading_state": loading,
+                "capabilities": capabilities,
+                "guards": {
+                    "allow_copilot": self.inner.config.allow_copilot,
+                    "fight_stone_locked": true,
+                },
+                "device_total": devices.len(),
+                "device_counts": device_counts,
+                "job_total": jobs.len(),
+                "job_counts": job_counts,
+            }),
+        )
+    }
+
+    fn admin_devices(&self) -> HttpResponse {
+        let loading = self.inner.loading_state.lock().unwrap().clone();
+        let devices = self.engine().devices();
+        let items: Vec<Value> = devices
+            .into_iter()
+            .map(|status| {
+                let mut value = if loading != "ready" {
+                    json!({"device_id": status.device_id, "state": "loading"})
+                } else {
+                    serde_json::to_value(&status).unwrap()
+                };
+                if let Some(launch) = self
+                    .inner
+                    .config
+                    .playcover_launchers
+                    .get(status.device_id.as_str())
+                {
+                    value["playtools_address"] = json!(launch.address);
+                    value["playtools_reachable"] =
+                        json!(is_open(&launch.address, launch.probe_timeout));
+                }
+                value
+            })
+            .collect();
+        HttpResponse::json(200, json!({"loading_state": loading, "devices": items}))
+    }
+
+    fn admin_device_screenshot(&self, device_id: &str) -> HttpResponse {
+        let device_lock = self.device_op_lock(device_id);
+        let _guard = device_lock.lock().unwrap();
+        let device = DeviceId::new(device_id);
+        match self.engine().screenshot(&device) {
+            Ok(bytes) => HttpResponse {
+                status: 200,
+                headers: vec![("Content-Type".into(), "image/png".into())],
+                body: bytes,
+            },
+            Err(error @ ToolError::DeviceNotFound(_)) => tool_error_http(404, &error),
+            Err(error @ ToolError::DeviceBusy { .. }) => tool_error_http(409, &error),
+            Err(error @ ToolError::NotConnected(_)) => tool_error_http(409, &error),
+            Err(error) => tool_error_http(500, &error),
+        }
+    }
+
+    fn admin_maacore_log(&self, params: &HashMap<String, String>) -> HttpResponse {
+        const MAX_TAIL_BYTES: u64 = 256 * 1024;
+        let lines_limit = match parse_bounded_usize(params, "lines", 200, 1, 1000) {
+            Ok(lines) => lines,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let Some(path) = &self.inner.config.maacore_log else {
+            return HttpResponse::json(
+                200,
+                json!({
+                    "configured": false,
+                    "exists": false,
+                    "lines": [],
+                    "truncated": false,
+                }),
+            );
+        };
+        if !path.exists() {
+            return HttpResponse::json(
+                200,
+                json!({
+                    "configured": true,
+                    "exists": false,
+                    "lines": [],
+                    "truncated": false,
+                }),
+            );
+        }
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) => {
+                return admin_error(500, "MAACORE_LOG_READ_FAILED", &error.to_string());
+            }
+        };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let truncated = len > MAX_TAIL_BYTES;
+        if truncated && let Err(error) = file.seek(SeekFrom::Start(len - MAX_TAIL_BYTES)) {
+            return admin_error(500, "MAACORE_LOG_READ_FAILED", &error.to_string());
+        }
+        let mut buf = Vec::new();
+        if let Err(error) = file.read_to_end(&mut buf) {
+            return admin_error(500, "MAACORE_LOG_READ_FAILED", &error.to_string());
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut all_lines: Vec<String> = text.lines().map(redact_home).collect();
+        if truncated && !all_lines.is_empty() {
+            // Drop likely partial leading line after seeking to the tail byte window.
+            all_lines.remove(0);
+        }
+        let start = all_lines.len().saturating_sub(lines_limit);
+        let tail = all_lines.split_off(start);
+        HttpResponse::json(
+            200,
+            json!({
+                "configured": true,
+                "exists": true,
+                "lines": tail,
+                "truncated": truncated,
+            }),
+        )
+    }
+
+    fn admin_daemon_log(&self, params: &HashMap<String, String>) -> HttpResponse {
+        let limit = match parse_bounded_usize(params, "limit", 100, 1, 500) {
+            Ok(limit) => limit,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let logs = self.inner.daemon_logs.lock().unwrap();
+        let total = logs.len();
+        let entries: Vec<Value> = logs.iter().rev().take(limit).cloned().collect();
+        HttpResponse::json(
+            200,
+            json!({
+                "entries": entries,
+                "total": total,
+                "limit": limit,
+            }),
+        )
+    }
+
+    fn admin_install(&self) -> HttpResponse {
+        let Some(root) = &self.inner.config.install_root else {
+            return HttpResponse::json(
+                200,
+                json!({
+                    "configured": false,
+                    "installed": false,
+                    "record": Value::Null,
+                    "resource_version": Value::Null,
+                }),
+            );
+        };
+        let paths = InstallPaths::new(root);
+        match paths.read_record() {
+            Ok(record) => {
+                let resource_version = crate::installer::read_resource_version(
+                    &paths.version_resource_dir(&record.version),
+                );
+                HttpResponse::json(
+                    200,
+                    json!({
+                        "configured": true,
+                        "installed": true,
+                        "record": record,
+                        "resource_version": resource_version,
+                    }),
+                )
+            }
+            Err(_) => HttpResponse::json(
+                200,
+                json!({
+                    "configured": true,
+                    "installed": false,
+                    "record": Value::Null,
+                    "resource_version": Value::Null,
+                }),
+            ),
+        }
+    }
+
+    fn admin_list_jobs(&self, params: &HashMap<String, String>) -> HttpResponse {
+        let limit = match parse_bounded_usize(params, "limit", 50, 1, 200) {
+            Ok(limit) => limit,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let state_filter = match params.get("state") {
+            None => None,
+            Some(raw) => match parse_job_state(raw) {
+                Some(state) => Some(state),
+                None => {
+                    return admin_error(
+                        400,
+                        "INVALID_PARAMS",
+                        &format!("unknown job state filter: {raw}"),
+                    );
+                }
+            },
+        };
+        let device_filter = params.get("device_id").map(String::as_str);
+        let filtered: Vec<_> = self
+            .engine()
+            .list_jobs()
+            .into_iter()
+            .filter(|job| state_filter.is_none_or(|state| job.state == state))
+            .filter(|job| device_filter.is_none_or(|id| job.device_id.as_str() == id))
+            .collect();
+        let total = filtered.len();
+        let jobs: Vec<_> = filtered.into_iter().take(limit).collect();
+        HttpResponse::json(200, json!({"jobs": jobs, "total": total}))
+    }
+
+    fn admin_get_job(&self, job_id: &str) -> HttpResponse {
+        let id = JobId::new(job_id);
+        match self.engine().get_job(&id) {
+            Ok(status) => HttpResponse::json(200, serde_json::to_value(status).unwrap()),
+            Err(error) => tool_error_http(404, &error),
+        }
+    }
+
+    fn admin_job_events(&self, job_id: &str, params: &HashMap<String, String>) -> HttpResponse {
+        let cursor = match parse_optional_u64(params, "cursor", 0) {
+            Ok(cursor) => cursor,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let limit = match parse_bounded_usize(params, "limit", 100, 1, MAX_EVENTS_PER_PAGE) {
+            Ok(limit) => limit,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let kind_filter = params.get("kind").map(String::as_str);
+        let id = JobId::new(job_id);
+        match self.engine().events(&id, cursor, limit) {
+            Ok(page) => {
+                let next_cursor = page.next_cursor;
+                let events: Vec<_> = match kind_filter {
+                    Some(kind) => page
+                        .events
+                        .into_iter()
+                        .filter(|event| event.kind == kind)
+                        .collect(),
+                    None => page.events,
+                };
+                HttpResponse::json(
+                    200,
+                    json!({
+                        "job_id": job_id,
+                        "cursor": cursor,
+                        "next_cursor": next_cursor,
+                        "events": events,
+                    }),
+                )
+            }
+            Err(error @ ToolError::JobNotFound(_)) => tool_error_http(404, &error),
+            Err(error) => tool_error_http(400, &error),
+        }
+    }
+
+    fn admin_audit_log(&self, params: &HashMap<String, String>) -> HttpResponse {
+        let limit = match parse_bounded_usize(params, "limit", 100, 1, 500) {
+            Ok(limit) => limit,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let offset = match parse_optional_u64(params, "offset", 0) {
+            Ok(offset) => offset as usize,
+            Err(message) => return admin_error(400, "INVALID_PARAMS", &message),
+        };
+        let Some(path) = &self.inner.config.audit_log else {
+            return HttpResponse::json(
+                200,
+                json!({
+                    "configured": false,
+                    "entries": [],
+                    "total": 0,
+                    "offset": offset,
+                    "limit": limit,
+                }),
+            );
+        };
+        if !path.exists() {
+            return HttpResponse::json(
+                200,
+                json!({
+                    "configured": true,
+                    "entries": [],
+                    "total": 0,
+                    "offset": offset,
+                    "limit": limit,
+                }),
+            );
+        }
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) => {
+                return admin_error(500, "AUDIT_LOG_READ_FAILED", &error.to_string());
+            }
+        };
+        let lines: Vec<&str> = content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let total = lines.len();
+        let entries: Vec<Value> = lines
+            .into_iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap_or_else(|_| json!({"raw": line}))
+            })
+            .collect();
+        HttpResponse::json(
+            200,
+            json!({
+                "configured": true,
+                "entries": entries,
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+            }),
+        )
+    }
+
+    fn admin_config(&self) -> HttpResponse {
+        let cfg = &self.inner.config;
+        let read_only_tokens = cfg.tokens.iter().filter(|t| t.read_only).count();
+        let write_tokens = cfg.tokens.len().saturating_sub(read_only_tokens);
+        let playcover_devices: Vec<Value> = cfg
+            .playcover_launchers
+            .iter()
+            .map(|(device_id, launch)| {
+                json!({
+                    "device_id": device_id,
+                    "bundle_id": launch.bundle_id,
+                    "address": launch.address,
+                    "launch_timeout_ms": launch.launch_timeout.as_millis() as u64,
+                })
+            })
+            .collect();
+        HttpResponse::json(
+            200,
+            json!({
+                "restart_required": {
+                    "auth": {
+                        "mcp_tokens_configured": !cfg.tokens.is_empty(),
+                        "mcp_write_token_count": write_tokens,
+                        "mcp_readonly_token_count": read_only_tokens,
+                        "admin_token_configured": cfg.admin_token.is_some(),
+                    },
+                    "audit_log_configured": cfg.audit_log.is_some(),
+                    "maacore_log_configured": cfg.maacore_log.is_some(),
+                    "install_root_configured": cfg.install_root.is_some(),
+                    "allow_copilot": cfg.allow_copilot,
+                },
+                "hot_reloadable_later": {
+                    "allowed_origins": cfg.allowed_origins,
+                    "max_body_bytes": cfg.max_body_bytes,
+                    "default_wait_job_ms": cfg.default_wait_job_ms,
+                    "max_wait_job_ms": cfg.max_wait_job_ms,
+                    "playcover_launchers": playcover_devices,
+                },
+            }),
+        )
     }
 
     fn handle_delete(&self, request: &HttpRequest) -> HttpResponse {
@@ -785,6 +1320,111 @@ fn named_failure_result(code: &str, message: &str) -> Value {
     })
 }
 
+fn admin_error(status: u16, code: &str, message: &str) -> HttpResponse {
+    HttpResponse::json(status, json!({"error": {"code": code, "message": message}}))
+}
+
+fn tool_error_http(status: u16, error: &ToolError) -> HttpResponse {
+    HttpResponse::json(status, json!({"error": error.to_json()}))
+}
+
+fn parse_query(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if !key.is_empty() {
+            map.insert(percent_decode(key), percent_decode(value));
+        }
+    }
+    map
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                if let (Some(h), Some(l)) = (hi, lo) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_optional_u64(
+    params: &HashMap<String, String>,
+    key: &str,
+    default: u64,
+) -> Result<u64, String> {
+    match params.get(key) {
+        None => Ok(default),
+        Some(raw) => raw
+            .parse::<u64>()
+            .map_err(|_| format!("{key} must be a non-negative integer")),
+    }
+}
+
+fn parse_bounded_usize(
+    params: &HashMap<String, String>,
+    key: &str,
+    default: usize,
+    min: usize,
+    max: usize,
+) -> Result<usize, String> {
+    let value = parse_optional_u64(params, key, default as u64)? as usize;
+    if value < min || value > max {
+        return Err(format!("{key} must be between {min} and {max}"));
+    }
+    Ok(value)
+}
+
+fn parse_job_state(raw: &str) -> Option<JobState> {
+    match raw {
+        "queued" => Some(JobState::Queued),
+        "running" => Some(JobState::Running),
+        "succeeded" => Some(JobState::Succeeded),
+        "failed" => Some(JobState::Failed),
+        "cancelled" => Some(JobState::Cancelled),
+        "unknown" => Some(JobState::Unknown),
+        _ => None,
+    }
+}
+
+fn redact_home(line: &str) -> String {
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return line.replace(&home, "$HOME");
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        return line.replace(&profile, "$HOME");
+    }
+    line.to_owned()
+}
+
 fn tool_result<T: Serialize>(result: Result<T, ToolError>) -> Result<Value, RpcFailure> {
     match result {
         Ok(value) => to_success(&value),
@@ -885,7 +1525,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<HttpRequest> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let target = parts.next().unwrap_or_default();
-    let path = target.split('?').next().unwrap_or(target).to_string();
+    let path = target.to_string();
     let mut headers = Vec::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
