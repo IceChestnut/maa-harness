@@ -29,6 +29,8 @@ struct Options {
     core_library: Option<PathBuf>,
     core_resource: Option<PathBuf>,
     core_user_dir: Option<PathBuf>,
+    /// M2-03 controlled validation only: bypass the default Copilot gate.
+    allow_copilot: bool,
 }
 
 fn usage() -> &'static str {
@@ -36,6 +38,7 @@ fn usage() -> &'static str {
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
                     \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
+                    \x20             [--allow-copilot]  (M2-03 controlled validation only; default off)\n\
                     \x20             maa-mcp install|update|verify|status [--root PATH] [--channel CHANNEL] ...\n\
      Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend unless the two --maa-core-* paths are given."
 }
@@ -53,6 +56,7 @@ fn parse_args() -> Result<Options, String> {
         core_library: None,
         core_resource: None,
         core_user_dir: None,
+        allow_copilot: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -101,6 +105,7 @@ fn parse_args() -> Result<Options, String> {
             "--maa-core-user-dir" => {
                 options.core_user_dir = Some(PathBuf::from(value("--maa-core-user-dir")?))
             }
+            "--allow-copilot" => options.allow_copilot = true,
             "--help" | "-h" => return Err(usage().into()),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
@@ -299,6 +304,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokens: options.tokens,
         allowed_origins: options.origins,
         audit_log: options.audit_log,
+        allow_copilot: options.allow_copilot,
         ..ServerConfig::default()
     };
     for (device, launch) in options.playcover {
