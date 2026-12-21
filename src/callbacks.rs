@@ -1,0 +1,134 @@
+//! Parsers for real MaaCore / `maa-mcp` read-only callback event streams.
+//!
+//! Schemas match the real PlayCover samples documented in
+//! `docs/specs/real-callback-samples.md`:
+//! - `DepotInfo`: progressive `SubTaskExtraInfo` snapshots whose `details.data`
+//!   is a JSON-encoded map of `{ "<item_id>": <count> }`. Only `done: true` is
+//!   treated as the authoritative complete inventory.
+//! - `OperBoxInfo`: progressive `SubTaskExtraInfo` snapshots containing
+//!   `all_opers` and `own_opers`. Only `done: true` is accepted as complete.
+
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Complete material inventory snapshot from a `Depot` task (`done: true`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepotSnapshot {
+    /// All integer-valued entries in `details.data`, including non-numeric keys
+    /// such as `mod_unlock_token` and `mod_update_token_*`.
+    pub items: BTreeMap<String, u32>,
+}
+
+impl DepotSnapshot {
+    /// Return only entries whose key is an ASCII decimal item ID (e.g. `"30011"`).
+    pub fn material_items(&self) -> BTreeMap<String, u32> {
+        self.items
+            .iter()
+            .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(k, v)| (k.clone(), *v))
+            .collect()
+    }
+}
+
+/// Entry from `OperBoxInfo.details.all_opers`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllOperator {
+    pub id: String,
+    pub name: String,
+    pub own: bool,
+    pub rarity: u8,
+}
+
+/// Entry from `OperBoxInfo.details.own_opers`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedOperator {
+    pub id: String,
+    pub name: String,
+    pub own: bool,
+    pub rarity: u8,
+    pub elite: u8,
+    pub level: u8,
+    pub potential: u8,
+}
+
+/// Complete operator roster snapshot from an `OperBox` task (`done: true`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperBoxSnapshot {
+    pub all_opers: Vec<AllOperator>,
+    pub own_opers: Vec<OwnedOperator>,
+}
+
+impl OperBoxSnapshot {
+    /// Returns `true` if any 1★ operator is unowned or below max potential (6).
+    /// Feeds `rules::select_recruit_combo`'s `has_unmaxed_1star` flag.
+    pub fn has_unmaxed_1star(&self) -> bool {
+        let unowned_1star = self.all_opers.iter().any(|op| op.rarity == 1 && !op.own);
+        let unmaxed_owned = self
+            .own_opers
+            .iter()
+            .any(|op| op.rarity == 1 && op.potential < 6);
+        unowned_1star || unmaxed_owned
+    }
+}
+
+/// Parse the authoritative `DepotSnapshot` from raw `maa_get_job_events` entries.
+///
+/// Progressive callbacks with `done: false` are ignored; the last
+/// `SubTaskExtraInfo` with `what == "DepotInfo"` and `done == true` is parsed.
+pub fn parse_depot_events(raw_events: &[Value]) -> Result<DepotSnapshot> {
+    let details = find_done_extra_info(raw_events, "DepotInfo")
+        .ok_or("未找到 done=true 的 DepotInfo 回调")?;
+    let data_str = details
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or("DepotInfo 缺少字符串字段 data")?;
+    let raw_map: BTreeMap<String, Value> = serde_json::from_str(data_str)?;
+    let mut items = BTreeMap::new();
+    for (key, value) in raw_map {
+        if let Some(count) = value.as_u64() {
+            let count = u32::try_from(count).map_err(|_| "DepotInfo 物品数量超出 u32 范围")?;
+            items.insert(key, count);
+        }
+    }
+    Ok(DepotSnapshot { items })
+}
+
+/// Parse the authoritative `OperBoxSnapshot` from raw `maa_get_job_events` entries.
+///
+/// Progressive callbacks with `done: false` are ignored; the last
+/// `SubTaskExtraInfo` with `what == "OperBoxInfo"` and `done == true` is parsed.
+pub fn parse_operbox_events(raw_events: &[Value]) -> Result<OperBoxSnapshot> {
+    let details = find_done_extra_info(raw_events, "OperBoxInfo")
+        .ok_or("未找到 done=true 的 OperBoxInfo 回调")?;
+    let all_opers: Vec<AllOperator> = match details.get("all_opers") {
+        Some(v) => serde_json::from_value(v.clone())?,
+        None => return Err("OperBoxInfo 缺少字段 all_opers".into()),
+    };
+    let own_opers: Vec<OwnedOperator> = match details.get("own_opers") {
+        Some(v) => serde_json::from_value(v.clone())?,
+        None => return Err("OperBoxInfo 缺少字段 own_opers".into()),
+    };
+    Ok(OperBoxSnapshot {
+        all_opers,
+        own_opers,
+    })
+}
+
+fn find_done_extra_info<'a>(raw_events: &'a [Value], what: &str) -> Option<&'a Value> {
+    raw_events.iter().rev().find_map(|event| {
+        if event.get("kind").and_then(Value::as_str) != Some("SubTaskExtraInfo") {
+            return None;
+        }
+        let payload = event.get("payload")?;
+        if payload.get("what").and_then(Value::as_str) != Some(what) {
+            return None;
+        }
+        let details = payload.get("details")?;
+        if details.get("done").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        Some(details)
+    })
+}
