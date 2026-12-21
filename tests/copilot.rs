@@ -194,13 +194,14 @@ fn p8_13_verify_job_events_rejects_succeeded_without_stars_and_extra_events() {
     let mut bad = missing_events.clone();
     bad.push(json!({"seq": 99, "at_ms": 9999, "kind": "AllTasksCompleted", "payload": {}}));
     bad.push(json!({"seq": 100, "at_ms": 10000, "kind": "AllTasksCompleted", "payload": {}}));
-    let report = maa_harness::copilot::verify_job_events(
-        "playcover",
-        exp["task_id"].as_u64().unwrap() as u32,
-        exp["stage_name"].as_str().unwrap(),
-        exp["file_name"].as_str().unwrap(),
-        &bad,
-    )
-    .unwrap();
-    assert!(report.evidence == maa_harness::copilot::Evidence::Unconfirmed);
+    assert!(
+        maa_harness::copilot::verify_job_events(
+            "playcover",
+            exp["task_id"].as_u64().unwrap() as u32,
+            exp["stage_name"].as_str().unwrap(),
+            exp["file_name"].as_str().unwrap(),
+            &bad,
+        )
+        .is_err()
+    );
 }
