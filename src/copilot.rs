@@ -119,6 +119,88 @@ pub(crate) fn verify_bytes(buf: &[u8]) -> Result<Report> {
     Ok(inspect(record))
 }
 
+/// Verify raw events returned by `maa-mcp`'s `maa_get_job_events` (P8-13).
+///
+/// A daemon job's `succeeded` state is never sufficient evidence: this adapter
+/// converts each `{kind, payload}` event (binding `device_id` as `instance_id`)
+/// and runs the same strict state machine as [`verify`]. A single trailing
+/// `AllTasksCompleted` emitted by MaaCore after `TaskChainCompleted` is
+/// accepted only if it is the last event and contains no conflicting result.
+pub fn verify_job_events(
+    device_id: &str,
+    expected_task_id: u32,
+    stage_name: &str,
+    file_name: &str,
+    raw_events: &[serde_json::Value],
+) -> Result<Report> {
+    if expected_task_id == 0
+        || [device_id, stage_name, file_name]
+            .iter()
+            .any(|s| s.trim().is_empty())
+    {
+        return Err("预期设备、任务、关卡和作业标识必须有效".into());
+    }
+    let slice = match raw_events.last() {
+        Some(last)
+            if last.get("kind").and_then(serde_json::Value::as_str)
+                == Some("AllTasksCompleted") =>
+        {
+            if let Some(payload) = last.get("payload")
+                && let Ok(parsed) = serde_json::from_value::<Payload>(payload.clone())
+            {
+                let task = parsed.details.task.as_deref().unwrap_or_default();
+                if (task.starts_with("StageDrops-Stars-") && task != STARS)
+                    || task == "FightMissionFailed"
+                    || parsed.details.stars.is_some_and(|n| n != 3)
+                {
+                    return Ok(Report {
+                        evidence: Evidence::Unconfirmed,
+                        reason: "conflicting_result",
+                        event_number: Some(raw_events.len()),
+                    });
+                }
+            }
+            &raw_events[..raw_events.len() - 1]
+        }
+        _ => raw_events,
+    };
+
+    let mut events = Vec::with_capacity(slice.len());
+    for raw in slice {
+        let kind = raw
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("回调缺少有效的事件类型")?
+            .to_owned();
+        if kind.trim().is_empty() {
+            return Err("回调缺少有效的事件类型".into());
+        }
+        let payload_value = raw
+            .get("payload")
+            .cloned()
+            .ok_or("回调缺少有效的 payload")?;
+        let payload: Payload = serde_json::from_value(payload_value)?;
+        if payload.taskid == 0 || payload.taskchain.trim().is_empty() {
+            return Err("回调缺少有效的身份信息".into());
+        }
+        events.push(Event {
+            instance_id: device_id.to_owned(),
+            kind,
+            payload,
+        });
+    }
+
+    Ok(inspect(Recording {
+        expected: Expected {
+            instance_id: device_id.to_owned(),
+            task_id: expected_task_id,
+            stage_name: stage_name.to_owned(),
+            file_name: file_name.to_owned(),
+        },
+        events,
+    }))
+}
+
 fn inspect(record: Recording) -> Report {
     let expected = record.expected;
     let mut phase = Phase::Waiting;
