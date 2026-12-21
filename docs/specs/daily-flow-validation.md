@@ -32,3 +32,10 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 4. 此链路和 Copilot 完全独立；没有用 M2-03 闸门阻塞它。`--allow-copilot` 不是这条日常链所需
 
 原始文件：`.work/m2-03-validation/daily-chain-1-events.json`、`daily-chain-1-final.json`、`job-7-submit.json`、`screen-after-daily-cancel*.png`、`screen-after-click-infrast-entry.png`、`screen-after-back-from-station.png`。
+
+## 2026-12-21 11:08 · 试 issue #19176 的 maskRange workaround（未完成）
+
+- 备份 `~/Library/Application Support/com.loong.maa/resource/tasks/UiTheme/QuickSwitch.json` → `QuickSwitch.json.m2-03-bak`
+- 给 `QuickSwitch@ToInfrast@Entry` 加 `"maskRange": [0, 255]`（继承自 `QuickSwitch@Base` 的 [150,255] 是 issue #19176 定位的根因）
+- 重启 maa-mcp 后 `maa_connect` 返回 `BACKEND_ERROR AsstConnect failed`；`asst.log`: `Cannot get screencap: invalid image size`（之前 kill daemon/restart 后也出现过，需等 PlayCover 窗口恢复）
+- 也 kill 了游戏重 `maa_start_game`，60s 后仍 connect 失败 → **maskRange 效果尚未验证**
