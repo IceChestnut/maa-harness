@@ -211,11 +211,11 @@ pub struct RecruitCombo {
 /// Always prefers the highest guaranteed star count, except when a 3★ or 4★
 /// combo and a 1★ combo appear together while `prefer_1star_for_potential` and
 /// `has_unmaxed_1star` are both true. Never overrides 5★ or 6★ combos.
-pub fn select_recruit_combo<'a>(
-    combos: &'a [RecruitCombo],
+pub fn select_recruit_combo(
+    combos: &[RecruitCombo],
     prefer_1star_for_potential: bool,
     has_unmaxed_1star: bool,
-) -> Option<&'a RecruitCombo> {
+) -> Option<&RecruitCombo> {
     let best = combos.iter().max_by_key(|combo| combo.min_stars)?;
     if prefer_1star_for_potential
         && has_unmaxed_1star
