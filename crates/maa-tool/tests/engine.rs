@@ -726,6 +726,6 @@ fn list_jobs_returns_newest_first_and_prunes_expired() {
     assert_eq!(jobs[0].job_id, second.job_id);
     assert_eq!(jobs[1].job_id, first.job_id);
 
-    thread::sleep(Duration::from_millis(80));
+    std::thread::sleep(Duration::from_millis(80));
     assert!(engine.list_jobs().is_empty());
 }
