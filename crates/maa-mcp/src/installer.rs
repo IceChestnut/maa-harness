@@ -320,7 +320,10 @@ pub fn extract_zip_archive(
     let mut total = 0u64;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map(|name| name.into_owned())
+            .unwrap_or_else(|_| format!("entry#{index}"));
         let Some(enclosed) = entry.enclosed_name().map(|path| path.to_owned()) else {
             return Err(format!("archive entry escapes staging directory: {name}"));
         };
