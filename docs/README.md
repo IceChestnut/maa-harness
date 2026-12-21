@@ -35,6 +35,7 @@
 | P-07f | 已验收 | [F1–F8](specs/evaluation.md) 比较固定与动态上线的资源消耗、满理智时长、基建超期和目标达成。[10 项评测测试](../tests/evaluation.rs)通过（`aff1e36` CI 测试全绿） |
 | P-08 | 进行中 | [设计稿](specs/maa-mcp.md) 与 [ADR-013](decisions/013-maa-mcp-daemon.md) 已归档；`crates/maa-tool` 核心（设备状态、独占租约、job/幂等/事件、fake backend）已实现并通过测试，2026-12-20 加固核心契约；`crates/maa-mcp` 首版 Streamable HTTP daemon 已落地（含 PlayCover `maa_start_game`，依赖 `maa-tool`，可切 MaaCoreBackend）；MaaCore 原生薄封装已落地并完成 PlayCover 只读与 StartUp 真机验证；`maa-mcp` 内建资源安装/更新/校验（installer.rs，本地 fixture 测试）；loading 状态、心跳/重连与 Restarting 已补 |
 | P-08a | 进行中 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现，待 CI 与 Mac 实机核验 |
+| P-09 | 待办 | [活动与周期任务规则](specs/activity-rules.md)：已沉淀 SideStory 首开/复刻、故事集小活动、新剿灭地图及人工提醒去重规则，待离线建模与测试 |
 
 **下一步** ① 联网环境将 `crates/maa-mcp/Cargo.toml` 的 `zip` 升至 `>=9.0.5` 并更新 `Cargo.lock` 以消除 `cargo audit` 报错；② Mac 拉取 `main` 验证 `/admin/` 控制台、`asst.log` tail 与实时截图；③ M2-03 用单元素 `copilot_list` 重采三星与理智不足样本并用 `copilot::verify_job_events` 核验。M2-03 解除前，所有真实作业入口保持关闭。
 
