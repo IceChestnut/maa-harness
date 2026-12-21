@@ -70,3 +70,12 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 - 已装 resource `version.json`：`last_updated=2026-12-09 11:41:06.000`（activity 星星不愿入睡）。MaaResource main 的 `version.json`：`last_updated=2026-12-18 13:01:48.000`（activity 未许之地·复刻），12-09 后有 14 个提交，有更新；`maa-mcp install` 的 v6.23.5 包内 resource/version.json 也是 2026-12-18 13:01:48.000。
 - 安装 v6.23.5 到 `/tmp/maa-mcp-install-test` 后比对：`tasks/UiTheme/QuickSwitch.json` sha256 `8ca2e30f…` 与 2026-12-09 的 `.m2-03-bak` **完全一致**；`template/QuickSwitch/Infrast.png` sha256 `fbff43ae…` 也一致 → 稳定版新资源仍有 `QuickSwitch@Base.templThreshold 0.7` + `maskRange [150,255]`、`QuickSwitch@ToInfrast@Entry` 无 override，**仍需要 maskRange [0,255] workaround**（0.690315 < 0.7）。
 - 上游 `MaaAssistantArknights` dev-v2 已修（在 v6.23.5 发布之后，未含在此包）：`3493cb14` 移除 `QuickSwitch@Base.maskRange`、`127720c4` 移除 `templThreshold` 用默认 0.8。下次资源/版本再验证。
+
+## 2026-12-22 · 完整日常链整链串联实测通过（`job-2`）
+
+- **自动启动**：`maa_start_game` → `started`（`3490ms`，`127.0.0.1:1717`），`maa_connect` → `ready`。
+- **窗口焦点/失焦现象（`job-1`）**：冷启动后直接提交 `StartUp`，`MatchTemplate` 连续 **114 次**以 `score: 0.97153` 命中 `GameStart.png`（`rect: [611, 652, 58, 58]`）并执行 `ClickSelf`，画面停在 `START` 界面（535s 后 cancel 释放租约）。用户手动点击后可进入游戏；取消后直接 `maa_screenshot` 一度返回纯黑帧，执行 `open -b com.hypergryph.arknights` 将窗口拉到前台后截图立即恢复正常（`开始唤醒` 界面）。
+- **整链串联通过（`job-2`）**：窗口在前台时提交单 job `StartUp → Recruit → Infrast → Mall → Award`（沿用 `maskRange: [0, 255]` workaround，开启 `caffeinate -d -i -t 7200`）：
+  - **状态**：`succeeded`，`elapsed_ms: 547674`（约 9.1 分钟），共 **821 条事件**。
+  - **逐 task 结果**：`StartUp` / `Recruit` / `Infrast` / `Mall` / `Award` 全部 `succeeded`（`finished_tasks: [6, 7, 8, 9, 10]`），结尾 `AllTasksCompleted`。
+- 原始记录：`.work/daily-chain-2/job-1-events.json`、`job-2-final.json`、`job-2-events.json`、`screen-after-cancel.png`、`screen-after-focus.png`。

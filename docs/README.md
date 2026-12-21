@@ -37,7 +37,7 @@
 | P-08a | 已验收 | [管理与诊断端点规格](specs/maa-mcp-admin.md)：第一至三阶段 `/healthz`、`/admin` 内嵌 HTML 控制台、只读诊断与独立 `--admin-write-token` 受控写操作已全部实现；[Mac 实机验收记录](specs/maa-mcp-admin-validation.md) 通过，Rust CI 全绿 |
 | P-09 | 已验收（离线） | [活动与周期任务规则](specs/activity-rules.md)：[规则模型](../src/rules.rs)、[静默循环检测](../src/stall.rs)、[企鹅物流快照排序](../src/penguin.rs)、[真实回调解析与桥接](../src/callbacks.rs)（`DepotInfo`/`OperBoxInfo`/`StageDrops`）、[规则测试](../tests/rules.rs) 与 [回调解析测试](../tests/callbacks.rs) 已落地 |
 
-**下一步** `main`（`91855dc`）的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。M2-03 已验收并已放开默认 `allow_copilot` 门禁（[记录](specs/m2-03-validation.md)）。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) §6 推进：① 资源更新检查（v6.23.5 仍需 maskRange workaround）；② 日常链整链复测与 `StageDrops` 样本待做；③ `maa-mcp install / update --check / verify --deep` 已通过（[记录](specs/installer-validation.md)）；④ 长跑 soak 待做。
+**下一步** `main` 的 **`Rust CI`（含 `cargo audit` 与三平台打包）已全绿**。M2-03 已验收并已放开默认 `allow_copilot` 门禁（[记录](specs/m2-03-validation.md)）。按 [Mac 真机验证与收尾交接文档](handoff-mac.md) §6 推进：① 资源更新检查（v6.23.5 仍需 maskRange workaround）；② 日常链整链串联已通过（2026-12-22 `job-2`，[记录](specs/daily-flow-validation.md)），`DepotInfo`/`OperBoxInfo`/`StageDrops` 真实回调解析器已落地（`src/callbacks.rs`）；③ `maa-mcp install / update --check / verify --deep` 已通过（[记录](specs/installer-validation.md)）；④ 剩余长跑 soak 与 PlayCover 失焦/静默死循环防护。
 
 ## 决策索引
 
