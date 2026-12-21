@@ -48,3 +48,13 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 - 12:37 `Mall → Award` 一条 job：**succeeded**，elapsed 129849ms，181 events，两 task 均 succeeded。
 - 结论：日常链 `StartUp → Recruit → Infrast → Mall → Award` 各环节可串联（Recruit 在 10:30 job-1 已 succeeded；Infrast 需要 maskRange workaround；Mall/Award 亦成功）。上游 issue #19176 的 maskRange [0,255] 是对症的。
 - 注意 MAA 桌面客户端 strings 有 `Disable screen sleep:` / `MAA is running; sleep is disabled.` / `MAAPreventSystemSleeping` / `NoDisplaySleepAssertion` 等 —— 它开了防熄屏 assertion，长时间后台不易触发锁屏；这解释了用户观察到的「客户端没问题」。
+
+## PlayCover/PlayTools 源码核对（锁屏 → screencap 失效）
+
+- MAA 的 fork：`hguandl/PlayCover`（branch `MaaTools`）与 `hguandl/PlayTools`（branch `MaaTools`）。
+- 截图链路：`PlayTools/Utils/MaaTools.swift:192-216` — TCP `SCRN` → `screenshot()` → `AKInterface.shared?.windowImage()`；返回 nil 就 `data = Data()`，于是 `screencap()` 发的是**4 字节 0 的 length** → MaaCore 读到 image_size=0 → `Cannot get screencap: invalid image size`。
+- `AKPlugin.swift:192-204` `windowImage()`：在 macOS 14.4+/iOS18.2+（sckAvailable=true）走 ScreenCaptureKit `SCScreenshotManager.captureImage`（`captureImage`, 164-189）；**catch 只 log 后 return nil，不会 fallback 到旧的 CGWindowListCreateImage 分支**。
+- 锁屏时的实际错误：unified log `subsystem == "PlayTools"` → `ScreenCaptureKit current-process capture failed: Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3811`（SCStreamErrorCode.internalError），随后 `Failed to fetch CGImage`。无额外锁屏特判，是 SCK 在锁屏时给 -3811。
+- 时间相关性（`log show process == loginwindow` 的 setScreenIsLocked）：lock 10:06:01.9→10:19:04 / 10:46:15→10:48:20 / 11:02:56→12:20:59；PlayTools SCK 错误分钟正好 [10:06-10:08]、[10:46-10:48]、[11:08-11:12]；解锁 12:20:59 后 connect 即成功。**锁屏与 SCK 报错完全对齐，锁屏是充分触发。**
+- 另一种无关的失败：`AKPlugin.swift:152-155` 的 `Invalid height: inner 831.000000, outer 774.000000`（windowContentRect.height > CGWindowList windowBounds.height）→ return nil。出现在 game 被 kill 后重启（10:09、11:13）；不是锁屏。
+- MAA 桌面客户端避免：同证书/同资源，但 `/Applications/MAA.app/Contents/MacOS/MAA` strings 有 `Disable screen sleep:` / `MAA is running; sleep is disabled.` / `MAAPreventSystemSleeping` / `NoDisplaySleepAssertion` → 它阻止 display sleep，所以长时间后台不会锁屏；若手动锁屏它也会遇到同一 SCK -3811。
