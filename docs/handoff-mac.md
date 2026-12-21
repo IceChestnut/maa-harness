@@ -67,7 +67,7 @@ maa-mcp \
 3. **核验原始事件**：从 `maa_get_job_events` 拉取全部事件，保存 JSON 并用 `maa_harness::copilot::verify_job_events` 核验：
    - [x] 确认出现有序序列：`TaskChainStart` → `CopilotListLoadTaskFileSuccess` → `SubTaskCompleted (StageDrops-Stars-3)` → `TaskChainCompleted`（可选单个尾部 `AllTasksCompleted`）。（2026-12-21 job-3，`verify_job_events` → `candidate_3star`）
    - [x] 刷到理智不足（`<5`）后以 `stone: 0` 再跑一次 Copilot：确认无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石数量不变，弹窗未被确认。（2026-12-21 job-5，理智 2/210）
-   - [x] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。（三星/理智不足已采；2026-12-21 21:35 又补 1-1 非三星二星样本，仅剩中断待采，默认门禁保持关闭）
+   - [x] 采样通过后更新 [docs/specs/m2-03-validation.md](specs/m2-03-validation.md) 与 [docs/specs/m2-maacore.md](specs/m2-maacore.md)，决定是否放开默认门禁。（2026-12-21 四类样本齐全：三星候选、1-1 非三星二星、理智不足、中断；M2-03 已验收；默认门禁待定）
 
 ---
 

@@ -1,4 +1,4 @@
-# M2-03 实机验证记录（进行中）
+# M2-03 实机验证记录（已验收 · 2026-12-21）
 
 2026-12-21 · 环境：PlayCover/Arknights（本机）· MaaCore = fork stone-guard `6ee63e2` 本机构建（`core_version=stone-guard-6ee63e2`）· 资源 = 2026-12-09 11:41:06.000 · `maa-mcp --allow-copilot`（仅本次受控验证用的 opt-in）
 
@@ -77,3 +77,23 @@
 - 事件 seq：1 `TaskChainStart` → 3 `CopilotListLoadTaskFileSuccess`（main_01-01）→ ... → 24 `SubTaskCompleted EndOfAction`（之后不再匹配 `StageDrops-Stars-3`）→ 25 `SubTaskError`（first `Copilot@WaitUntilEndOfAction`）→ 26 `TaskChainError`。全程无 `StageDrops-Stars-*` 完成事件，无 `StoneConfirm`/`UseStone` 关键字。
 - `verify_job_events("playcover", 3, "main_01-01", <file>, &events)` → `{"evidence":"unconfirmed","reason":"interrupted","event_number":24}`，**不是 candidate_3star**。
 - 状态：至此已采「三星候选」「非三星」「理智不足」；**剩「中断」未采**，`allow_copilot` 默认门禁仍关闭。
+
+## 2026-12-21 21:32–21:34 · 1-1 中断样本（`maa_cancel_job`）
+
+- 重启 daemon 加 `--allow-copilot`、`admin connect`，回到 1-1 详情页（代理指挥空框）后提交同 1-1 作业（PRTS 37698），`idempotency_key=m2-03-handoff-copilot-list-interrupt-1` → job-1。
+- 等 30s（`maa_wait_job` timeout，state running，events_cursor 19）后调 `maa_cancel_job(job_id=job-1)` → job `cancelled`，elapsed 30288ms，21 events。
+- 事件 seq：... → 20 `SubTaskCompleted BattleProcessTask` → **21 `TaskChainStopped`**（无 `TaskChainCompleted`/`AllTasksCompleted`），无 `StoneConfirm`/`UseStone` 关键字。
+- `verify_job_events("playcover", 1, "main_01-01", <file>, &events)` → `{"evidence":"unconfirmed","reason":"interrupted","event_number":20}`，**不是 candidate_3star**。
+- 取消后 MaaCore 已停止回调，客户端对局仍继续并稍后自行打到三星结算（`screen-after-interrupt.png`）；job 仍 cancelled，无新增事件。
+
+## 四类真实样本汇总（2026-12-21）
+
+| 样本 | job | 终态 / 耗时 | `verify_job_events` |
+| --- | --- | --- | --- |
+| 三星候选（1-7） | job-3 | succeeded 109942ms，92 events | `candidate_3star` / `matched_sequence` |
+| 三星候选（1-1） | job-2 | succeeded 111123ms，38 events | `candidate_3star` / `matched_sequence` |
+| 非三星（1-1 二星，用户撤干员） | job-3 | failed task_chain_error 118660ms，26 events | `unconfirmed` / `interrupted` |
+| 理智不足（1-7，2/210） | job-5 | failed task_chain_error 22926ms，13 events | `unconfirmed` / `interrupted` |
+| 中断（1-1，30s 时 cancel） | job-1 | cancelled 30288ms，21 events | `unconfirmed` / `interrupted` |
+
+所有样本的原始事件中 `StoneConfirm`/`UseStone` 的 `SubTaskStart` 为 0 条；源石 87 前后不变；理智不足弹窗未被确认。**四类样本齐全，M2-03 实机验证完成，M2-03 已验收**。默认 `allow_copilot` 门禁是否放开待定。

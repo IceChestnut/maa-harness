@@ -59,3 +59,7 @@
 
 
 2026-12-21 本机 macOS arm64 构建（在 NAS 工作区 `.work/maa-core`，避免占本地盘）：`stone-guard` `6ee63e2` + cmake preset `macos-publish-arm64` + MaaDeps v2.15.2 + AppleClang 21 + CMake 4.4.3 + ninja 1.13.2，`MAA_HASH_VERSION=stone-guard-6ee63e2`；`install/libMaaCore.dylib` 10,912,752 字节，SHA-256 `38a426839f502c23b1f9f4b1a7f9a7e6585fff62e021559f65371eefed3fbbde`。用 maa-mcp 加载该 dylib + 旧 resource：`loading_state: ready`、`core_version: stone-guard-6ee63e2`（`AsstLoadResource` 返回 1）。补丁的 `CopilotTask.cpp` 编译无错。
+
+## 实机验收结论（2026-12-21）
+
+四类真实样本（三星候选、1-1 非三星二星、理智不足、中断）已补齐并通过 [m2-03-validation.md](m2-03-validation.md)：全部样本无 `StoneConfirm`/`UseStone` 的 `SubTaskStart`，源石 87 前后不变；只有三星候选为 `candidate_3star`，其余均 `unconfirmed`。**M2-03 已验收**；是否把 `allow_copilot` 默认门禁放开待定。
