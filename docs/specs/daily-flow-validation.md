@@ -58,3 +58,9 @@ Infrast 一共产生 ~1156 events：有 8×`InfrastConfirmButton`、8×`EnterFac
 - 时间相关性（`log show process == loginwindow` 的 setScreenIsLocked）：lock 10:06:01.9→10:19:04 / 10:46:15→10:48:20 / 11:02:56→12:20:59；PlayTools SCK 错误分钟正好 [10:06-10:08]、[10:46-10:48]、[11:08-11:12]；解锁 12:20:59 后 connect 即成功。**锁屏与 SCK 报错完全对齐，锁屏是充分触发。**
 - 另一种无关的失败：`AKPlugin.swift:152-155` 的 `Invalid height: inner 831.000000, outer 774.000000`（windowContentRect.height > CGWindowList windowBounds.height）→ return nil。出现在 game 被 kill 后重启（10:09、11:13）；不是锁屏。
 - MAA 桌面客户端避免：同证书/同资源，但 `/Applications/MAA.app/Contents/MacOS/MAA` strings 有 `Disable screen sleep:` / `MAA is running; sleep is disabled.` / `MAAPreventSystemSleeping` / `NoDisplaySleepAssertion` → 它阻止 display sleep，所以长时间后台不会锁屏；若手动锁屏它也会遇到同一 SCK -3811。
+
+## 补充：display sleep vs screen lock（2026-12-21 14:06）
+
+- 本次三次 `CGSSessionScreenIsLocked=1` 全是 display sleep 触发：loginwindow log 紧邻 `[com.apple.SkyLight:display] [Display:Power] Event: Will Sleep` → `LWDisplayWillSleepCallback` → `startScreenLock` `kLWLockFromDisplayDim (5)`。所以更精确的表述是 **display asleep 导致 SCScreenshotManager 失败**，screen lock 是其结果。
+- Apple DTS 论坛帖 827059 明确：display asleep 时 SCScreenshotManager 无法截窗口（"no direct way ... while the display is asleep"）；未说 "屏幕亮着但锁屏密码界面" 会失败。
+- PlayTools 源码没有任何 `CGSSessionScreenIsLocked`/锁定判断，只调用 SCK；「display on + password lock screen」是否可截只能实测（未测；全部观测的锁屏都来自 display sleep）。需要手动锁屏（Ctrl+Cmd+Q 或 CGSession -suspend）再调 SCRN 验证，解完锁再测。
