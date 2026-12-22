@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod agent;
 pub mod callbacks;
+pub mod chat;
 pub mod clock;
 pub mod copilot;
 pub mod llm;

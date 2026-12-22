@@ -8,6 +8,7 @@
 use crate::{
     Result,
     callbacks::{DepotSnapshot, OperBoxSnapshot, parse_depot_events, parse_operbox_events},
+    chat::{ChatMessage, LlmConfig, run_chat},
     clock::{Clock, SystemClock},
     mcp_client::{DEFAULT_MCP_URL, DailyOptions, McpClient, run_guarded_daily_with_tasks},
     playbook::Playbook,
@@ -107,6 +108,8 @@ struct PersistedStore {
     accounts: BTreeMap<String, AccountState>,
     #[serde(default)]
     runs: Vec<RunRecord>,
+    #[serde(default)]
+    llm: LlmConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -266,6 +269,11 @@ impl HarnessServer {
             ("GET", "/api/overview") => self.api_overview(),
             ("GET", "/api/accounts") => self.api_accounts(),
             ("GET", "/api/runs") => self.api_runs(),
+            ("GET", "/api/config") => {
+                let store = self.inner.store.lock().unwrap();
+                json_resp(200, json!({ "llm": store.llm.redacted() }))
+            }
+            ("PUT", "/api/config") => self.save_config(body),
             _ => {
                 if let Some(rest) = route.strip_prefix("/api/accounts/")
                     && let Some((account_id, sub)) = rest.split_once('/')
@@ -291,9 +299,19 @@ impl HarnessServer {
             ("GET", "depot") => {
                 let store = self.inner.store.lock().unwrap();
                 let acct = store.accounts.get(account_id);
-                let items = acct
+                let material_items = acct
                     .and_then(|a| a.depot.as_ref())
                     .map(|d| d.material_items())
+                    .unwrap_or_default();
+                let tokens: BTreeMap<String, u32> = acct
+                    .and_then(|a| a.depot.as_ref())
+                    .map(|d| {
+                        d.items
+                            .iter()
+                            .filter(|(k, _)| !k.bytes().all(|b| b.is_ascii_digit()))
+                            .map(|(k, v)| (k.clone(), *v))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let pending = acct.map(|a| a.pending_drops.clone()).unwrap_or_default();
                 json_resp(
@@ -301,9 +319,10 @@ impl HarnessServer {
                     json!({
                         "account_id": account_id,
                         "synced_at_ms": acct.and_then(|a| a.depot_synced_at_ms),
-                        "material_count": items.len(),
+                        "material_count": material_items.len(),
                         "pending_drops": pending,
-                        "items": items,
+                        "items": material_items,
+                        "tokens": tokens,
                     }),
                 )
             }
@@ -311,6 +330,44 @@ impl HarnessServer {
                 let store = self.inner.store.lock().unwrap();
                 let acct = store.accounts.get(account_id);
                 let box_snap = acct.and_then(|a| a.operbox.as_ref());
+                let mut by_rarity: BTreeMap<u8, (usize, usize)> = BTreeMap::new();
+                let mut elite2_count = 0usize;
+                let mut operators: Vec<Value> = Vec::new();
+                if let Some(b) = box_snap {
+                    for op in &b.all_opers {
+                        let entry = by_rarity.entry(op.rarity).or_insert((0, 0));
+                        entry.1 += 1;
+                        if op.own {
+                            entry.0 += 1;
+                        }
+                    }
+                    let mut owned = b.own_opers.clone();
+                    owned.sort_by(|a, b| {
+                        (b.rarity, b.elite, b.level, &a.id)
+                            .cmp(&(a.rarity, a.elite, a.level, &b.id))
+                    });
+                    elite2_count = owned.iter().filter(|o| o.elite == 2).count();
+                    operators = owned
+                        .into_iter()
+                        .map(|o| {
+                            json!({
+                                "id": o.id,
+                                "name": o.name,
+                                "rarity": o.rarity,
+                                "elite": o.elite,
+                                "level": o.level,
+                                "potential": o.potential,
+                            })
+                        })
+                        .collect();
+                }
+                let rarity_summary: Vec<Value> = by_rarity
+                    .into_iter()
+                    .rev()
+                    .map(|(rarity, (owned, total))| {
+                        json!({"rarity": rarity, "owned": owned, "total": total})
+                    })
+                    .collect();
                 json_resp(
                     200,
                     json!({
@@ -318,10 +375,14 @@ impl HarnessServer {
                         "synced_at_ms": acct.and_then(|a| a.operbox_synced_at_ms),
                         "all_count": box_snap.map_or(0, |b| b.all_opers.len()),
                         "owned_count": box_snap.map_or(0, |b| b.own_opers.len()),
+                        "elite2_count": elite2_count,
                         "has_unmaxed_1star": box_snap.map(OperBoxSnapshot::has_unmaxed_1star),
+                        "by_rarity": rarity_summary,
+                        "operators": operators,
                     }),
                 )
             }
+            ("POST", "chat") => self.handle_chat(account_id, body),
             ("GET", "notifications") => {
                 let store = self.inner.store.lock().unwrap();
                 let notes = store
@@ -445,7 +506,103 @@ impl HarnessServer {
         json_resp(200, json!({"ok": true, "dedupe_key": key, "acked": true}))
     }
 
-    fn sync_depot(&self, account_id: &str) -> Result<Value> {
+    pub(crate) fn status_summary(&self, account_id: &str) -> Value {
+        let store = self.inner.store.lock().unwrap();
+        let acct = store.accounts.get(account_id);
+        let box_snap = acct.and_then(|a| a.operbox.as_ref());
+        let depot_snap = acct.and_then(|a| a.depot.as_ref());
+        json!({
+            "account_id": account_id,
+            "depot_synced_at_ms": acct.and_then(|a| a.depot_synced_at_ms),
+            "material_count": depot_snap.map_or(0, |d| d.material_items().len()),
+            "pending_drops": acct.map(|a| a.pending_drops.clone()).unwrap_or_default(),
+            "operbox_synced_at_ms": acct.and_then(|a| a.operbox_synced_at_ms),
+            "all_opers_count": box_snap.map_or(0, |b| b.all_opers.len()),
+            "owned_opers_count": box_snap.map_or(0, |b| b.own_opers.len()),
+            "has_unmaxed_1star": box_snap.map(OperBoxSnapshot::has_unmaxed_1star),
+            "last_run": store.runs.last().cloned(),
+        })
+    }
+
+    pub(crate) fn playbook_summary(&self, account_id: &str) -> Value {
+        let store = self.inner.store.lock().unwrap();
+        let custom = store
+            .accounts
+            .get(account_id)
+            .and_then(|a| a.playbook.clone());
+        let is_default = custom.is_none();
+        let pb = custom.unwrap_or_else(Playbook::default_template);
+        json!({
+            "is_default": is_default,
+            "preview_steps": pb.preview_daily_steps(None),
+            "playbook": pb,
+        })
+    }
+
+    pub(crate) fn apply_playbook(&self, account_id: &str, playbook: Playbook) -> Result<Value> {
+        playbook.validate()?;
+        let preview = playbook.preview_daily_steps(None);
+        let mut store = self.inner.store.lock().unwrap();
+        let acct = store
+            .accounts
+            .entry(account_id.to_owned())
+            .or_insert_with(|| AccountState::new(account_id));
+        acct.playbook = Some(playbook.clone());
+        self.save_locked(&store)?;
+        drop(store);
+        self.publish_event(
+            "playbook.updated",
+            json!({"account_id": account_id, "preview_steps": preview}),
+        );
+        Ok(json!({
+            "account_id": account_id,
+            "is_default": false,
+            "preview_steps": preview,
+            "playbook": playbook,
+        }))
+    }
+
+    fn save_config(&self, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        let Ok(value) = serde_json::from_slice::<Value>(body) else {
+            return json_resp(400, json!({"error": "配置 JSON 无效"}));
+        };
+        let mut store = self.inner.store.lock().unwrap();
+        if let Some(base_url) = value.get("base_url").and_then(Value::as_str) {
+            store.llm.base_url = base_url.trim().to_owned();
+        }
+        if let Some(model) = value.get("model").and_then(Value::as_str) {
+            store.llm.model = model.trim().to_owned();
+        }
+        if let Some(api_key) = value.get("api_key") {
+            match api_key {
+                Value::Null => store.llm.api_key = None,
+                Value::String(s) if s.trim().is_empty() => store.llm.api_key = None,
+                Value::String(s) => store.llm.api_key = Some(s.trim().to_owned()),
+                _ => return json_resp(400, json!({"error": "api_key 必须为字符串或 null"})),
+            }
+        }
+        if let Err(err) = self.save_locked(&store) {
+            return json_resp(500, json!({"error": err.to_string()}));
+        }
+        json_resp(200, json!({ "llm": store.llm.redacted() }))
+    }
+
+    fn handle_chat(&self, account_id: &str, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        #[derive(Deserialize)]
+        struct ChatReq {
+            messages: Vec<ChatMessage>,
+        }
+        let Ok(req) = serde_json::from_slice::<ChatReq>(body) else {
+            return json_resp(400, json!({"error": "请求体必须包含 messages 数组"}));
+        };
+        let llm_cfg = self.inner.store.lock().unwrap().llm.clone();
+        match run_chat(self, account_id, &req.messages, &llm_cfg) {
+            Ok(reply) => json_resp(200, serde_json::to_value(reply).unwrap()),
+            Err(err) => json_resp(502, json!({"error": err.to_string()})),
+        }
+    }
+
+    pub(crate) fn sync_depot(&self, account_id: &str) -> Result<Value> {
         let events = self.run_readonly_mcp_task("Depot", json!({}))?;
         let depot = parse_depot_events(&events)?;
         let now = SystemClock.now_ms();
@@ -470,7 +627,7 @@ impl HarnessServer {
         Ok(payload)
     }
 
-    fn sync_operbox(&self, account_id: &str) -> Result<Value> {
+    pub(crate) fn sync_operbox(&self, account_id: &str) -> Result<Value> {
         let events = self.run_readonly_mcp_task("OperBox", json!({}))?;
         let operbox = parse_operbox_events(&events)?;
         let now = SystemClock.now_ms();
@@ -560,7 +717,7 @@ impl HarnessServer {
         )
     }
 
-    fn run_daily(&self, account_id: &str) -> Result<Value> {
+    pub(crate) fn run_daily(&self, account_id: &str) -> Result<Value> {
         let playbook = self
             .inner
             .store

@@ -11,28 +11,41 @@
   header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--border); background:var(--card); position:sticky; top:0; z-index:10; }
   header h1 { font-size:16px; margin:0; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  input, select, button { background:#0c0e12; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; }
+  input, select, button, textarea { background:#0c0e12; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; }
   button { cursor:pointer; }
   button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:0.45; cursor:not-allowed; }
   button.primary { background:#1d3557; border-color:#2b548a; }
-  main { max-width:1360px; margin:0 auto; padding:16px; display:grid; gap:14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+  main { max-width:1400px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
   section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; overflow:hidden; }
-  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
   .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#232834; }
+  .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; background:#1f2430; border:1px solid var(--border); margin:0 6px 6px 0; }
   .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
   .muted { color:var(--muted); font-size:12px; }
+  .scroll { max-height:300px; overflow:auto; border:1px solid var(--border); border-radius:6px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; }
-  pre { margin:0; padding:10px; background:#0b0d11; border:1px solid var(--border); border-radius:6px; max-height:260px; overflow:auto; font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap; word-break:break-word; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:middle; white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; position:sticky; top:0; background:#14171e; }
+  .depot-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; max-height:300px; overflow:auto; }
+  .mat { background:#11141a; border:1px solid var(--border); border-radius:8px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center; gap:6px; }
+  .mat .name { font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mat .cnt { font-weight:600; font-variant-numeric:tabular-nums; color:var(--accent); }
+  .chat-log { max-height:260px; overflow:auto; background:#0b0d11; border:1px solid var(--border); border-radius:6px; padding:10px; display:grid; gap:8px; margin-bottom:8px; }
+  .msg { padding:8px 10px; border-radius:8px; font-size:13px; white-space:pre-wrap; word-break:break-word; }
+  .msg.user { background:#1d3557; justify-self:end; max-width:85%; }
+  .msg.assistant { background:#191d26; border:1px solid var(--border); justify-self:start; max-width:92%; }
+  .tool-tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; background:#232834; margin:0 4px 4px 0; }
+  .r6 { color:#ff9f43; font-weight:600; } .r5 { color:#feca57; } .r4 { color:#a29bfe; }
+  details > summary { cursor:pointer; color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Game Harness 控制台 · 明日方舟</h1>
   <div class="row">
-    <input id="account" type="text" value="default" placeholder="账号ID" style="width:110px">
+    <input id="account" type="text" value="default" placeholder="账号ID" style="width:100px">
     <button class="primary" onclick="runAction('runs/daily', '日常任务')">运行日常</button>
     <button onclick="runAction('sync/depot', '同步仓库')">同步仓库</button>
     <button onclick="runAction('sync/operbox', '同步干员')">同步干员</button>
@@ -41,25 +54,37 @@
   </div>
 </header>
 <main>
+  <section>
+    <h2>
+      <span>AI 助手对话</span>
+      <span class="row">
+        <span id="llmBadge" class="badge">LLM 未配置</span>
+        <button onclick="$('llmPanel').style.display = $('llmPanel').style.display === 'none' ? 'flex' : 'none'">LLM 设置</button>
+      </span>
+    </h2>
+    <div id="llmPanel" class="row" style="display:none;margin-bottom:8px;padding:8px;background:#11141a;border:1px solid var(--border);border-radius:6px">
+      <input id="llmBaseUrl" type="text" placeholder="Base URL（如 https://api.openai.com/v1 或 http://127.0.0.1:11434/v1）" style="flex:2;min-width:220px">
+      <input id="llmModel" type="text" placeholder="Model（如 gpt-4.1-mini）" style="flex:1;min-width:140px">
+      <input id="llmKey" type="password" placeholder="API Key（留空不改/免密）" style="flex:1;min-width:140px">
+      <button class="primary" onclick="saveLlmConfig()">保存设置</button>
+    </div>
+    <div id="chatLog" class="chat-log">
+      <div class="muted">可以直接说：“帮我固定长草期刷 1-7，绝不碎石”、“检查一下我的干员 box”、“同步仓库”、“现在跑一次日常”。</div>
+    </div>
+    <div class="row">
+      <input id="chatInput" type="text" placeholder="输入指令或问题，回车发送…" style="flex:1" onkeydown="if(event.key==='Enter')sendChat()">
+      <button id="chatSend" class="primary" onclick="sendChat()">发送</button>
+    </div>
+  </section>
+
   <div class="grid">
     <section>
       <h2>总览</h2>
       <div id="overview" class="muted">加载中…</div>
     </section>
     <section>
-      <h2>干员 Box 摘要</h2>
-      <div id="operbox" class="muted">加载中…</div>
-    </section>
-    <section>
       <h2>待人工处理 / 提醒</h2>
       <div id="notifications" class="muted">加载中…</div>
-    </section>
-  </div>
-
-  <div class="grid">
-    <section>
-      <h2>仓库快照与待对账掉落</h2>
-      <pre id="depot">加载中…</pre>
     </section>
     <section>
       <h2>最近调度记录</h2>
@@ -67,23 +92,88 @@
     </section>
   </div>
 
+  <div class="grid">
+    <section>
+      <h2>
+        <span>干员 Box</span>
+        <span class="row">
+          <select id="opRarity" onchange="renderOperbox()">
+            <option value="all">全部星级</option>
+            <option value="6" selected>6★</option>
+            <option value="5">5★</option>
+            <option value="4">4★</option>
+            <option value="3">3★</option>
+            <option value="2">2★</option>
+            <option value="1">1★</option>
+          </select>
+          <input id="opSearch" type="text" placeholder="搜索干员…" style="width:120px" oninput="renderOperbox()">
+        </span>
+      </h2>
+      <div id="opSummary" class="muted" style="margin-bottom:8px">尚未同步</div>
+      <div id="opTable" class="scroll"></div>
+    </section>
+
+    <section>
+      <h2>
+        <span>仓库材料</span>
+        <input id="matSearch" type="text" placeholder="搜索材料或 ID…" style="width:140px" oninput="renderDepot()">
+      </h2>
+      <div id="depotMeta" class="muted" style="margin-bottom:8px">尚未同步</div>
+      <div id="pendingDrops" style="margin-bottom:6px"></div>
+      <div id="depotGrid" class="depot-grid"></div>
+    </section>
+  </div>
+
   <section>
     <h2>
-      <span>玩法知识库（Playbook） <span id="pbMode" class="badge">默认模板</span></span>
-      <span class="row">
+      <span>当前玩法策略（Playbook） <span id="pbMode" class="badge">默认模板</span></span>
+      <span class="muted">下次日常：<b id="pbPreview">-</b></span>
+    </h2>
+    <details>
+      <summary>展开手动编辑 Playbook JSON（平时也可直接通过上方对话框修改）</summary>
+      <div class="row" style="margin:8px 0">
         <button onclick="resetPlaybook()">恢复默认模板</button>
         <button class="primary" onclick="savePlaybook()">保存 Playbook</button>
-      </span>
-    </h2>
-    <div class="muted" style="margin-bottom:6px">下次日常预览：<b id="pbPreview">-</b></div>
-    <textarea id="pbEditor" style="width:100%;height:260px;background:#0b0d11;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace"></textarea>
-    <div id="pbMsg" class="muted" style="margin-top:6px"></div>
+        <span id="pbMsg" class="muted"></span>
+      </div>
+      <textarea id="pbEditor" style="width:100%;height:240px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace"></textarea>
+    </details>
   </section>
 </main>
 <script>
+const ITEM_NAMES = {
+  '2001':'基础作战记录','2002':'初级作战记录','2003':'中级作战记录','2004':'高级作战记录',
+  '4001':'龙门币','7001':'招聘许可','7002':'加急许可','7003':'寻访凭证',
+  '30011':'源岩','30012':'固源岩','30013':'固源岩组','30014':'提纯源岩',
+  '30021':'代糖','30022':'糖','30023':'糖组','30024':'糖聚块',
+  '30031':'酯原料','30032':'聚酸酯','30033':'聚酸酯组','30034':'聚酸酯块',
+  '30041':'异铁碎片','30042':'异铁','30043':'异铁组','30044':'异铁块',
+  '30051':'双酮','30052':'酮凝集','30053':'酮凝集组','30054':'酮阵列',
+  '30061':'破损装置','30062':'装置','30063':'全新装置','30064':'改量装置',
+  '30073':'扭转醇','30074':'白马醇','30083':'轻锰矿','30084':'三水锰矿',
+  '30093':'研磨石','30094':'五水研磨石','30103':'RMA70-12','30104':'RMA70-24',
+  '30115':'聚合剂','30125':'双极纳米片','30135':'D32钢','30145':'晶体电子单元','30155':'烧结核凝晶',
+  '31013':'凝胶','31014':'聚合凝胶','31023':'炽合金','31024':'炽合金块',
+  '31033':'晶体元件','31034':'晶体电路','31043':'半自然溶剂','31044':'精炼溶剂',
+  '31053':'化合切削液','31054':'切削原液','31063':'转质盐组','31064':'转质盐聚块',
+  '31073':'褐素纤维','31074':'固化纤维板','31083':'环烃聚质','31084':'环烃预制体',
+  '3301':'技巧概要·卷1','3302':'技巧概要·卷2','3303':'技巧概要·卷3',
+  '3211':'先锋芯片','3212':'先锋芯片组','3213':'先锋双芯片',
+  '3221':'近卫芯片','3222':'近卫芯片组','3223':'近卫双芯片',
+  '3231':'重装芯片','3232':'重装芯片组','3233':'重装双芯片',
+  '3241':'狙击芯片','3242':'狙击芯片组','3243':'狙击双芯片',
+  '3251':'术师芯片','3252':'术师芯片组','3253':'术师双芯片',
+  '3261':'医疗芯片','3262':'医疗芯片组','3263':'医疗双芯片',
+  '3271':'辅助芯片','3272':'辅助芯片组','3273':'辅助双芯片',
+  '3281':'特种芯片','3282':'特种芯片组','3283':'特种双芯片',
+  'mod_unlock_token':'模组数据块','mod_update_token_1':'数据增补条','mod_update_token_2':'数据增补仪',
+};
 const $ = (id) => document.getElementById(id);
 const acct = () => encodeURIComponent($('account').value.trim() || 'default');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : '从未同步';
+let lastOperbox = null, lastDepot = null, chatHistory = [];
+
 function setStatus(text, cls) { const el = $('status'); el.textContent = text; el.className = 'badge ' + (cls || ''); }
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
@@ -92,67 +182,147 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new Error(res.status + ' ' + (data?.error || text));
   return data;
 }
-function fmtTime(ms) { return ms ? new Date(ms).toLocaleString() : '从未同步'; }
 
-async function runAction(sub, label) {
-  setStatus(label + '中…', 'warn');
+function itemLabel(id) { return ITEM_NAMES[id] ? `${ITEM_NAMES[id]}` : id; }
+
+function renderOperbox() {
+  const d = lastOperbox;
+  if (!d || !d.synced_at_ms) {
+    $('opSummary').textContent = '尚未同步 OperBox（点击右上角「同步干员」）';
+    $('opTable').innerHTML = '';
+    return;
+  }
+  const pills = (d.by_rarity || []).map(r => `<span class="pill r${r.rarity}">${r.rarity}★ ${r.owned}/${r.total}</span>`).join('');
+  $('opSummary').innerHTML = `
+    <div style="margin-bottom:4px">已拥有 <b>${d.owned_count}/${d.all_count}</b> · 精二 <b>${d.elite2_count || 0}</b> · 1★未满潜：${d.has_unmaxed_1star ? '<b class="warn">是</b>' : '<b class="ok">否</b>'} · <span class="muted">${esc(fmtTime(d.synced_at_ms))}</span></div>
+    <div>${pills}</div>
+  `;
+  const rf = $('opRarity').value;
+  const q = $('opSearch').value.trim().toLowerCase();
+  const list = (d.operators || []).filter(o => (rf === 'all' || String(o.rarity) === rf) && (!q || o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q)));
+  $('opTable').innerHTML = list.length ? `<table><tr><th>干员</th><th>星级</th><th>练度</th><th>潜能</th></tr>${
+    list.map(o => `<tr><td>${esc(o.name)}</td><td class="r${o.rarity}">${o.rarity}★</td><td>精${o.elite} Lv${o.level}</td><td>潜${o.potential}</td></tr>`).join('')
+  }</table>` : '<div class="muted" style="padding:10px">无匹配干员</div>';
+}
+
+function renderDepot() {
+  const d = lastDepot;
+  if (!d || !d.synced_at_ms) {
+    $('depotMeta').textContent = '尚未同步 Depot（点击右上角「同步仓库」）';
+  } else {
+    $('depotMeta').textContent = `材料 ${d.material_count} 种 · 上次同步 ${fmtTime(d.synced_at_ms)}`;
+  }
+  const pend = Object.entries((d && d.pending_drops) || {});
+  $('pendingDrops').innerHTML = pend.length ? `<div class="muted" style="margin-bottom:4px">待对账增量掉落：</div>` + pend.map(([k, v]) => `<span class="pill warn">${esc(itemLabel(k))} +${v}</span>`).join('') : '';
+  const q = $('matSearch').value.trim().toLowerCase();
+  const merged = [...Object.entries((d && d.items) || {}), ...Object.entries((d && d.tokens) || {})];
+  merged.sort((a, b) => b[1] - a[1]);
+  const filtered = merged.filter(([k]) => !q || k.toLowerCase().includes(q) || (ITEM_NAMES[k] || '').toLowerCase().includes(q));
+  $('depotGrid').innerHTML = filtered.length ? filtered.map(([k, v]) =>
+    `<div class="mat" title="${esc(k)}"><span class="name">${esc(itemLabel(k))}</span><span class="cnt">${v.toLocaleString()}</span></div>`
+  ).join('') : '<div class="muted">暂无数据</div>';
+}
+
+async function loadConfig() {
+  const cfg = await api('/api/config');
+  const llm = cfg.llm || {};
+  const ok = Boolean(llm.base_url && llm.model);
+  $('llmBadge').textContent = ok ? `LLM: ${llm.model}` : 'LLM 未配置';
+  $('llmBadge').className = 'badge ' + (ok ? 'ok' : 'warn');
+  if (document.activeElement !== $('llmBaseUrl')) $('llmBaseUrl').value = llm.base_url || '';
+  if (document.activeElement !== $('llmModel')) $('llmModel').value = llm.model || '';
+}
+
+async function saveLlmConfig() {
+  const body = { base_url: $('llmBaseUrl').value.trim(), model: $('llmModel').value.trim() };
+  const key = $('llmKey').value.trim();
+  if (key) body.api_key = key;
   try {
-    await api('/api/accounts/' + acct() + '/' + sub, { method: 'POST' });
-    setStatus(label + '完成', 'ok');
-    refreshAll();
+    await api('/api/config', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    $('llmKey').value = '';
+    $('llmPanel').style.display = 'none';
+    setStatus('LLM 设置已保存', 'ok');
+    loadConfig();
+  } catch (e) { setStatus('保存失败：' + e.message, 'err'); }
+}
+
+function appendChat(role, text, tools) {
+  const box = $('chatLog');
+  const el = document.createElement('div');
+  el.className = 'msg ' + role;
+  if (tools && tools.length) {
+    el.innerHTML = tools.map(t => `<span class="tool-tag ${t.ok ? 'ok' : 'err'}">${t.ok ? '✓' : '✗'} ${esc(t.name)}</span>`).join('') + '<div>' + esc(text) + '</div>';
+  } else {
+    el.textContent = text;
+  }
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendChat() {
+  const input = $('chatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  chatHistory.push({ role: 'user', content: text });
+  appendChat('user', text);
+  $('chatSend').disabled = true;
+  setStatus('思考中…', 'warn');
+  try {
+    const res = await api('/api/accounts/' + acct() + '/chat', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ messages: chatHistory }),
+    });
+    chatHistory.push({ role: 'assistant', content: res.reply });
+    appendChat('assistant', res.reply, res.tool_calls);
+    setStatus('已回复', 'ok');
+    if (res.tool_calls && res.tool_calls.length) refreshAll();
   } catch (e) {
-    setStatus(label + '失败：' + e.message, 'err');
+    appendChat('assistant', '调用失败：' + e.message);
+    setStatus('对话失败', 'err');
+  } finally {
+    $('chatSend').disabled = false;
   }
 }
 
+async function runAction(sub, label) {
+  setStatus(label + '中…', 'warn');
+  try { await api('/api/accounts/' + acct() + '/' + sub, { method: 'POST' }); setStatus(label + '完成', 'ok'); refreshAll(); }
+  catch (e) { setStatus(label + '失败：' + e.message, 'err'); }
+}
+
 async function ackNote(key) {
-  try {
-    await api('/api/accounts/' + acct() + '/notifications/' + encodeURIComponent(key) + '/ack', { method: 'POST' });
-    refreshAll();
-  } catch (e) {
-    setStatus('确认失败：' + e.message, 'err');
-  }
+  try { await api('/api/accounts/' + acct() + '/notifications/' + encodeURIComponent(key) + '/ack', { method: 'POST' }); refreshAll(); }
+  catch (e) { setStatus('确认失败：' + e.message, 'err'); }
 }
 
 async function loadPlaybook() {
   const pb = await api('/api/accounts/' + acct() + '/playbook');
   $('pbMode').textContent = pb.is_default ? '默认模板' : '自定义配置';
   $('pbPreview').textContent = (pb.preview_steps || []).join(' → ') || '(无步骤)';
-  if (document.activeElement !== $('pbEditor')) {
-    $('pbEditor').value = JSON.stringify(pb.playbook, null, 2);
-  }
+  if (document.activeElement !== $('pbEditor')) $('pbEditor').value = JSON.stringify(pb.playbook, null, 2);
 }
 
 async function savePlaybook() {
   try {
-    const body = $('pbEditor').value;
-    JSON.parse(body);
-    const pb = await api('/api/accounts/' + acct() + '/playbook', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
+    const body = $('pbEditor').value; JSON.parse(body);
+    const pb = await api('/api/accounts/' + acct() + '/playbook', { method: 'PUT', headers: {'Content-Type':'application/json'}, body });
     $('pbMode').textContent = '自定义配置';
     $('pbPreview').textContent = (pb.preview_steps || []).join(' → ') || '(无步骤)';
     $('pbMsg').textContent = '已保存并生效';
     setStatus('Playbook 已保存', 'ok');
-  } catch (e) {
-    $('pbMsg').textContent = '保存失败：' + e.message;
-    setStatus('Playbook 校验失败', 'err');
-  }
+  } catch (e) { $('pbMsg').textContent = '保存失败：' + e.message; }
 }
 
 async function resetPlaybook() {
-  if (!confirm('确认恢复为默认模板？自定义 Playbook 将被清除。')) return;
+  if (!confirm('确认恢复为默认模板？')) return;
   try {
     const pb = await api('/api/accounts/' + acct() + '/playbook', { method: 'DELETE' });
     $('pbEditor').value = JSON.stringify(pb.playbook, null, 2);
     $('pbMode').textContent = '默认模板';
     $('pbPreview').textContent = (pb.preview_steps || []).join(' → ') || '(无步骤)';
     $('pbMsg').textContent = '已恢复默认模板';
-  } catch (e) {
-    $('pbMsg').textContent = '恢复失败：' + e.message;
-  }
+  } catch (e) { $('pbMsg').textContent = '恢复失败：' + e.message; }
 }
 
 async function refreshAll() {
@@ -164,32 +334,25 @@ async function refreshAll() {
       api('/api/accounts/' + acct() + '/notifications'),
       api('/api/runs'),
       loadPlaybook(),
+      loadConfig(),
     ]);
     $('overview').innerHTML = `
       <div>版本：<b>${esc(ov.version)}</b> · 账号数：${ov.account_count}</div>
-      <div>MCP：<code>${esc(ov.mcp_url)}</code>（设备：${esc(ov.device_id)}）</div>
+      <div>MCP：<code>${esc(ov.mcp_url)}</code>（${esc(ov.device_id)}）</div>
       <div>待确认提醒：<b>${ov.pending_notifications}</b> · 最近运行：${ov.run_count} 次</div>
     `;
-    $('operbox').innerHTML = oper.synced_at_ms ? `
-      <div>上次同步：${esc(fmtTime(oper.synced_at_ms))}</div>
-      <div>总干员：<b>${oper.all_count}</b> · 已拥有：<b>${oper.owned_count}</b></div>
-      <div>1★ 未满潜：${oper.has_unmaxed_1star ? '<span class="warn">是（公招可关注支援机械）</span>' : '<span class="ok">否</span>'}</div>
-    ` : '<div class="muted">尚未同步 OperBox（点击右上角「同步干员」）</div>';
-    $('depot').textContent = depot.synced_at_ms
-      ? JSON.stringify({ synced_at: fmtTime(depot.synced_at_ms), material_count: depot.material_count, pending_drops: depot.pending_drops, sample_materials: depot.items }, null, 2)
-      : JSON.stringify({ synced_at: null, pending_drops: depot.pending_drops }, null, 2);
+    lastOperbox = oper; renderOperbox();
+    lastDepot = depot; renderDepot();
     const items = notes.notifications || [];
     $('notifications').innerHTML = items.length ? `<table><tr><th>分类</th><th>内容</th><th>操作</th></tr>${
       items.map(n => `<tr><td>${esc(n.category)}</td><td>${esc(n.message)}</td><td>${n.acked ? '<span class="muted">已确认</span>' : `<button onclick="ackNote('${esc(n.dedupe_key)}')">确认</button>`}</td></tr>`).join('')
     }</table>` : '<div class="muted">暂无待处理提醒</div>';
     const rs = runs.runs || [];
     $('runs').innerHTML = rs.length ? `<table><tr><th>类型</th><th>结果</th><th>Job</th><th>时间</th></tr>${
-      rs.slice(0, 15).map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.outcome)}${r.cancelled_on_stall ? ' (卡死拦截)' : ''}</td><td>${esc(r.job_id || '-')}</td><td>${esc(fmtTime(r.finished_at_ms))}</td></tr>`).join('')
+      rs.slice(0, 10).map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.outcome)}${r.cancelled_on_stall ? ' (卡死拦截)' : ''}</td><td>${esc(r.job_id || '-')}</td><td>${esc(fmtTime(r.finished_at_ms))}</td></tr>`).join('')
     }</table>` : '<div class="muted">暂无调度记录</div>';
     setStatus('已同步 ' + new Date().toLocaleTimeString(), 'ok');
-  } catch (e) {
-    setStatus(e.message, 'err');
-  }
+  } catch (e) { setStatus(e.message, 'err'); }
 }
 
 refreshAll();
