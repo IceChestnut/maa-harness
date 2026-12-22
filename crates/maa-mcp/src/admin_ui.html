@@ -15,8 +15,12 @@
   button { cursor:pointer; }
   button:hover { border-color:var(--accent); }
   button.primary { background:#1d3557; border-color:#2b548a; }
-  main { max-width:1280px; margin:0 auto; padding:16px; display:grid; gap:14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+  main { max-width:1400px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
+  .table-wrap { overflow-x:auto; }
+  .actions { display:flex; gap:6px; flex-wrap:nowrap; white-space:nowrap; }
+  .actions button { padding:4px 8px; font-size:12px; }
+  th.nowrap, td.nowrap { white-space:nowrap; }
   section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; overflow:hidden; }
   h2 { font-size:14px; margin:0 0 10px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
   .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#232834; }
@@ -25,7 +29,8 @@
   th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
   th { color:var(--muted); font-weight:500; }
   pre { margin:0; padding:10px; background:#0b0d11; border:1px solid var(--border); border-radius:6px; max-height:280px; overflow:auto; font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap; word-break:break-word; }
-  img.shot { width:100%; max-height:360px; object-fit:contain; background:#000; border-radius:6px; border:1px solid var(--border); }
+  img.shot { width:100%; max-height:360px; object-fit:contain; background:#000; border-radius:6px; border:1px solid var(--border); display:block; }
+  img.shot.interactive { cursor:crosshair; border-color:var(--accent); }
   .muted { color:var(--muted); font-size:12px; }
   tr.clickable { cursor:pointer; }
   tr.clickable:hover { background:#1f2430; }
@@ -49,14 +54,34 @@
       <div id="overview" class="muted">加载中…</div>
     </section>
     <section>
-      <h2>设备</h2>
-      <div id="devices" class="muted">加载中…</div>
-    </section>
-    <section>
-      <h2>资源安装状态</h2>
+      <h2>
+        <span>资源安装状态</span>
+        <span class="row">
+          <button onclick="checkUpdate()">检查更新</button>
+          <button class="primary" onclick="doUpdate()">更新</button>
+          <button onclick="restartDaemon()">重启应用</button>
+        </span>
+      </h2>
+      <div id="installMsg" class="muted" style="margin-bottom:6px"></div>
+      <div class="row" style="margin-bottom:8px">
+        <input id="proxyInput" type="text" placeholder="下载代理（如 http://127.0.0.1:7890，留空走环境变量）" style="flex:1;min-width:200px">
+        <button onclick="saveProxy()">保存代理</button>
+      </div>
       <pre id="install">加载中…</pre>
     </section>
   </div>
+
+  <section>
+    <h2>设备</h2>
+    <div id="devices" class="muted">加载中…</div>
+    <div class="row" style="margin-top:10px">
+      <input id="newDevId" type="text" placeholder="设备ID" style="width:120px">
+      <input id="newDevAddr" type="text" placeholder="PlayTools 地址，如 127.0.0.1:1717" style="width:220px">
+      <input id="newDevBundle" type="text" placeholder="Bundle ID（可选，默认国服方舟）" style="flex:1;min-width:180px">
+      <button class="primary" onclick="addDevice()">添加设备</button>
+    </div>
+    <div id="devMsg" class="muted" style="margin-top:4px"></div>
+  </section>
 
   <div class="grid">
     <section>
@@ -64,10 +89,12 @@
         <span>实时截图</span>
         <span class="row">
           <select id="shotDevice"></select>
+          <label class="muted"><input id="shotAuto" type="checkbox"> 自动抓图(2s)</label>
+          <label class="muted"><input id="shotClick" type="checkbox" onchange="toggleClickMode()"> 允许点击</label>
           <button onclick="loadShot()">抓取</button>
         </span>
       </h2>
-      <img id="shot" class="shot" alt="尚未抓取截图">
+      <img id="shot" class="shot" alt="尚未抓取截图" onclick="onShotClick(event)">
       <div id="shotMsg" class="muted" style="margin-top:6px"></div>
     </section>
     <section>
@@ -149,12 +176,34 @@ function esc(s) {
 async function refreshOverview() {
   const d = await api('/admin/overview');
   const cls = d.loading_state === 'ready' ? 'ok' : (d.loading_state.startsWith('failed') ? 'err' : 'warn');
+  const stoneLocked = d.guards.enforce_no_stone !== false;
   $('overview').innerHTML = `
     <div>状态：<b class="${cls}">${esc(d.loading_state)}</b> · 版本：${esc(d.daemon_version)}</div>
     <div>运行：${Math.round((d.uptime_ms||0)/1000)}s · 设备：${d.device_total} · 任务：${d.job_total}</div>
     <div>Core：${esc(d.capabilities.core_version || '-')} · 资源：${esc(d.capabilities.resource_version || '-')}</div>
-    <div>安全闸门：Copilot=${d.guards.allow_copilot ? '<span class="warn">开</span>' : '<span class="ok">关</span>'} · Fight stone=0=<span class="ok">锁</span></div>
+    <div class="row" style="margin-top:6px">
+      <span>碎石锁：${stoneLocked ? '<b class="ok">已开启 (stone=0)</b>' : '<b class="err">⚠️ 已关闭 — 允许消耗源石！</b>'}</span>
+      <button onclick="toggleStoneLock(${stoneLocked ? 'false' : 'true'})">${stoneLocked ? '关闭碎石锁' : '开启碎石锁'}</button>
+    </div>
   `;
+}
+
+async function toggleStoneLock(enable) {
+  if (!enable) {
+    const ok = confirm('⚠️ 危险操作：关闭碎石锁后，Fight / Copilot 任务将允许传入非 0 的 stone 参数，可能真实消耗账号源石！\n\n确认要关闭碎石锁吗？');
+    if (!ok) return;
+  }
+  try {
+    await api('/admin/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enforce_no_stone: enable }),
+    });
+    setStatus(enable ? '碎石锁已开启' : '⚠️ 碎石锁已关闭', enable ? 'ok' : 'err');
+    refreshAll();
+  } catch (e) {
+    setStatus('修改碎石锁失败：' + e.message, 'err');
+  }
 }
 
 async function refreshDevices() {
@@ -163,14 +212,148 @@ async function refreshDevices() {
   const prev = sel.value;
   sel.innerHTML = d.devices.map(x => `<option value="${esc(x.device_id)}">${esc(x.device_id)}</option>`).join('');
   if (prev && d.devices.some(x => x.device_id === prev)) sel.value = prev;
-  $('devices').innerHTML = d.devices.length ? `<table><tr><th>ID</th><th>状态</th><th>Job</th><th>PlayTools</th></tr>${
+  $('devices').innerHTML = d.devices.length ? `<div class="table-wrap"><table><tr><th>ID</th><th>状态</th><th>Job</th><th>PlayTools</th><th class="nowrap">操作</th></tr>${
     d.devices.map(x => `<tr>
-      <td>${esc(x.device_id)}</td>
-      <td>${esc(x.state)}</td>
-      <td>${esc(x.active_job || '-')}</td>
-      <td>${x.playtools_reachable === undefined ? '-' : (x.playtools_reachable ? '<span class="ok">通</span>' : '<span class="err">不通</span>')}</td>
+      <td class="nowrap">${esc(x.device_id)}</td>
+      <td class="nowrap">${esc(x.state)}</td>
+      <td class="nowrap">${esc(x.active_job || '-')}</td>
+      <td class="nowrap">${x.playtools_reachable === undefined ? '-' : (x.playtools_reachable ? '<span class="ok">通</span>' : '<span class="err">不通</span>')}</td>
+      <td class="nowrap"><div class="actions"><button onclick="devAction('${esc(x.device_id)}','start-game')">启动</button><button onclick="devAction('${esc(x.device_id)}','connect')">连接</button><button onclick="devAction('${esc(x.device_id)}','disconnect')">断开</button><button onclick="removeDevice('${esc(x.device_id)}')">移除</button></div></td>
     </tr>`).join('')
-  }</table>` : '<div class="muted">无设备</div>';
+  }</table></div>` : '<div class="muted">无设备</div>';
+}
+
+async function addDevice() {
+  const device_id = $('newDevId').value.trim();
+  const address = $('newDevAddr').value.trim();
+  const bundle_id = $('newDevBundle').value.trim();
+  if (!device_id) { $('devMsg').textContent = '请填写设备 ID'; return; }
+  $('devMsg').textContent = '添加中…';
+  try {
+    await api('/admin/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id, address: address || null, bundle_id: bundle_id || null }),
+    });
+    $('newDevId').value = '';
+    $('newDevAddr').value = '';
+    $('newDevBundle').value = '';
+    $('devMsg').textContent = `已添加设备 ${device_id}`;
+    refreshAll();
+  } catch (e) {
+    $('devMsg').textContent = '添加失败：' + e.message;
+  }
+}
+
+async function removeDevice(dev) {
+  if (!confirm(`确认移除设备 ${dev}？`)) return;
+  try {
+    await api('/admin/devices/' + encodeURIComponent(dev), { method: 'DELETE' });
+    $('devMsg').textContent = `已移除设备 ${dev}`;
+    refreshAll();
+  } catch (e) {
+    $('devMsg').textContent = '移除失败：' + e.message;
+  }
+}
+
+async function devAction(dev, action) {
+  try {
+    setStatus(dev + ' ' + action + '…', 'warn');
+    await api('/admin/devices/' + encodeURIComponent(dev) + '/' + action, { method: 'POST' });
+    await refreshAll();
+    if (action === 'connect') loadShot();
+  } catch (e) {
+    setStatus(e.message, 'err');
+  }
+}
+
+async function saveProxy() {
+  const val = $('proxyInput').value.trim();
+  $('installMsg').textContent = '保存下载代理中…';
+  try {
+    await api('/admin/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ download_proxy: val || null }),
+    });
+    $('installMsg').textContent = val ? `已保存下载代理：${val}` : '已清除下载代理（将使用环境变量）';
+    refreshAll();
+  } catch (e) {
+    $('installMsg').textContent = '保存失败：' + e.message;
+  }
+}
+
+async function checkUpdate() {
+  $('installMsg').textContent = '检查更新中…';
+  try {
+    const d = await api('/admin/install/check');
+    $('installMsg').textContent = d.update_available
+      ? `发现新版本：${d.current_version || '未知'} → ${d.latest_version}`
+      : `已是最新：${d.current_version || d.latest_version}`;
+  } catch (e) {
+    $('installMsg').textContent = '检查失败：' + e.message;
+  }
+}
+
+async function doUpdate() {
+  if (!confirm('确认下载并安装最新 MaaCore 资源？完成后需重启服务生效。')) return;
+  $('installMsg').textContent = '正在下载并安装更新…';
+  try {
+    const d = await api('/admin/install/update', { method: 'POST' });
+    $('installMsg').textContent = `已安装 ${d.installed_version}（原 ${d.previous_version || '-'}），请点击「重启应用」生效`;
+    refreshAll();
+  } catch (e) {
+    $('installMsg').textContent = '更新失败：' + e.message;
+  }
+}
+
+async function restartDaemon() {
+  if (!confirm('确认重启 maa-mcp 以应用新版本 MaaCore？若未使用 launchd/supervisor 托管，请手动重新启动进程。')) return;
+  $('installMsg').textContent = '正在发出重启请求…';
+  try {
+    await api('/admin/restart', { method: 'POST' });
+    $('installMsg').textContent = '服务正在退出重启，稍后点击「立即刷新」';
+    setStatus('重启中…', 'warn');
+  } catch (e) {
+    $('installMsg').textContent = '重启失败：' + e.message;
+  }
+}
+
+function toggleClickMode() {
+  $('shot').classList.toggle('interactive', $('shotClick').checked);
+}
+
+async function onShotClick(event) {
+  if (!$('shotClick').checked) return;
+  const img = $('shot');
+  const dev = $('shotDevice').value;
+  if (!dev || !img.naturalWidth || !img.naturalHeight) return;
+  const rect = img.getBoundingClientRect();
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const boxRatio = rect.width / rect.height;
+  let drawW = rect.width, drawH = rect.height, offX = 0, offY = 0;
+  if (imgRatio > boxRatio) {
+    drawH = rect.width / imgRatio;
+    offY = (rect.height - drawH) / 2;
+  } else {
+    drawW = rect.height * imgRatio;
+    offX = (rect.width - drawW) / 2;
+  }
+  const nx = (event.clientX - rect.left - offX) / drawW;
+  const ny = (event.clientY - rect.top - offY) / drawH;
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
+  $('shotMsg').textContent = `发送点击 (${(nx*100).toFixed(1)}%, ${(ny*100).toFixed(1)}%)…`;
+  try {
+    const d = await api('/admin/devices/' + encodeURIComponent(dev) + '/click', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nx, ny }),
+    });
+    $('shotMsg').textContent = `已点击 (${d.x}, ${d.y}) / ${d.width}x${d.height}`;
+    setTimeout(loadShot, 600);
+  } catch (e) {
+    $('shotMsg').textContent = '点击失败：' + e.message;
+  }
 }
 
 async function refreshJobs() {
@@ -225,7 +408,12 @@ async function refreshAll() {
       refreshDevices(),
       refreshJobs(),
       api('/admin/install').then(d => $('install').textContent = JSON.stringify(d, null, 2)),
-      api('/admin/config').then(d => $('config').textContent = JSON.stringify(d, null, 2)),
+      api('/admin/config').then(d => {
+        $('config').textContent = JSON.stringify(d, null, 2);
+        if (document.activeElement !== $('proxyInput')) {
+          $('proxyInput').value = d?.hot_reloadable?.download_proxy || '';
+        }
+      }),
       api('/admin/logs/maacore?lines=120').then(d => $('maacoreLog').textContent = d.exists ? d.lines.join('\n') : (d.configured ? '(日志文件尚未生成)' : '(未配置 --maa-core-user-dir)')),
       api('/admin/logs/daemon?limit=80').then(d => $('daemonLog').textContent = d.entries.map(e => `[${new Date(e.ts_ms).toLocaleTimeString()}] ${e.level} ${e.message}`).join('\n') || '(空)'),
       api('/admin/logs/audit?limit=50').then(d => $('auditLog').textContent = d.entries.map(e => JSON.stringify(e)).join('\n') || '(空)'),
@@ -238,7 +426,21 @@ async function refreshAll() {
 }
 
 refreshAll();
+let sse = null;
+function startSse() {
+  if (sse) { sse.close(); sse = null; }
+  if ($('token').value.trim()) return; // EventSource cannot send Bearer header; use polling.
+  sse = new EventSource('/admin/events');
+  const onUpdate = () => refreshAll();
+  for (const kind of ['server.state', 'device.updated', 'job.updated', 'admin.action', 'resync']) {
+    sse.addEventListener(kind, onUpdate);
+  }
+  sse.addEventListener('connected', () => setStatus('实时推送中', 'ok'));
+  sse.onerror = () => setStatus('SSE重连中', 'warn');
+}
+startSse();
 setInterval(() => { if ($('auto').checked) refreshAll(); }, 5000);
+setInterval(() => { if ($('shotAuto').checked) loadShot(); }, 2000);
 </script>
 </body>
 </html>

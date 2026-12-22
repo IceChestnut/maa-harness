@@ -718,8 +718,8 @@ fn job_queries_survive_a_new_mcp_session() {
 }
 
 #[test]
-fn m2_03_copilot_allowed_by_default_and_gate_can_still_be_closed() {
-    assert!(ServerConfig::default().allow_copilot);
+fn stone_lock_defaults_on_and_can_be_toggled() {
+    assert!(ServerConfig::default().enforce_no_stone);
     let server = make_server(ServerConfig::default());
     let session = initialize(&server);
     assert_eq!(
@@ -732,7 +732,7 @@ fn m2_03_copilot_allowed_by_default_and_gate_can_still_be_closed() {
         false
     );
 
-    // M2-03 accepted: the Copilot family is accepted with no opt-in flag.
+    // Copilot is accepted with no opt-in flag.
     let allowed = call(
         &server,
         &session,
@@ -786,65 +786,51 @@ fn m2_03_copilot_allowed_by_default_and_gate_can_still_be_closed() {
     assert_eq!(events["events"][0]["kind"], "TaskChainStart");
     assert_eq!(events["events"][0]["payload"]["params"]["stone"], 0);
 
-    // Non-zero stone is rejected, not silently rewritten.
-    let rejected = call(
-        &server,
-        &session,
-        "maa_submit_job",
-        json!({
-            "device_id": "emu-1",
-            "tasks": [{"type": "Fight", "params": {"stone": 3}}],
-            "idempotency_key": "fight-stone"
-        }),
-    );
-    assert_eq!(rejected["result"]["isError"], true);
-    assert_eq!(text_content(&rejected)["code"], "INVALID_PARAMS");
+    // Non-zero stone is rejected for both Fight and Copilot when stone lock is on.
+    for (task_type, key) in [
+        ("Fight", "fight-stone"),
+        ("Copilot", "copilot-stone"),
+        ("SSSCopilot", "ssscopilot-stone"),
+    ] {
+        let rejected = call(
+            &server,
+            &session,
+            "maa_submit_job",
+            json!({
+                "device_id": "emu-1",
+                "tasks": [{"type": task_type, "params": {"stone": 3}}],
+                "idempotency_key": key
+            }),
+        );
+        assert_eq!(rejected["result"]["isError"], true, "{task_type}");
+        assert_eq!(text_content(&rejected)["code"], "INVALID_PARAMS");
+    }
 
-    // Explicit stone: 0 is accepted and kept at 0.
-    let zero = call(
-        &server,
-        &session,
-        "maa_submit_job",
-        json!({
-            "device_id": "emu-1",
-            "tasks": [{"type": "Fight", "params": {"stone": 0}}],
-            "idempotency_key": "fight-stone-zero"
-        }),
-    );
-    assert_eq!(zero["result"]["isError"], false);
-
-    // Explicit allow_copilot=false still restores the old gate.
-    let closed = ServerConfig {
-        allow_copilot: false,
+    // Disabling stone lock allows non-zero stone.
+    let unlocked = ServerConfig {
+        enforce_no_stone: false,
         ..ServerConfig::default()
     };
-    let closed_server = make_server(closed);
-    let closed_session = initialize(&closed_server);
+    let unlocked_server = make_server(unlocked);
+    let unlocked_session = initialize(&unlocked_server);
     assert_eq!(
         call(
-            &closed_server,
-            &closed_session,
+            &unlocked_server,
+            &unlocked_session,
             "maa_connect",
             json!({"device_id": "emu-1"})
         )["result"]["isError"],
         false
     );
-    for (task_type, key) in [
-        ("Copilot", "copilot-closed"),
-        ("SSSCopilot", "ssscopilot-closed"),
-    ] {
-        let blocked = call(
-            &closed_server,
-            &closed_session,
-            "maa_submit_job",
-            json!({
-                "device_id": "emu-1",
-                "tasks": [{"type": task_type, "params": {"filename": "x.json"}}],
-                "idempotency_key": key
-            }),
-        );
-        assert_eq!(blocked["result"]["isError"], true, "{task_type}");
-        let body = text_content(&blocked);
-        assert_eq!(body["code"], "INVALID_PARAMS");
-    }
+    let ok_stone = call(
+        &unlocked_server,
+        &unlocked_session,
+        "maa_submit_job",
+        json!({
+            "device_id": "emu-1",
+            "tasks": [{"type": "Fight", "params": {"stone": 2}}],
+            "idempotency_key": "fight-stone-unlocked"
+        }),
+    );
+    assert_eq!(ok_stone["result"]["isError"], false);
 }

@@ -8,10 +8,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::tool::{
@@ -20,8 +20,13 @@ use crate::tool::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::installer::InstallPaths;
-use crate::launcher::{GameLauncher, PlayCoverLaunchConfig, PlayCoverLauncher, is_open};
+use crate::installer::{
+    DEFAULT_CHANNEL, DEFAULT_MANIFEST_BASE, HttpClient, InstallPaths, UreqClient, install_manifest,
+    manifest_url, parse_manifest,
+};
+use crate::launcher::{
+    GameLauncher, PlayCoverLaunchConfig, PlayCoverLauncher, click_normalized, is_open,
+};
 use crate::protocol;
 
 /// Default listen address: loopback only.
@@ -73,9 +78,15 @@ pub struct ServerConfig {
     /// Optional bearer token for mutating `/admin/*` endpoints (`POST`/`PATCH`).
     /// A read-only `admin_token` cannot call mutating admin endpoints.
     pub admin_write_token: Option<String>,
-    /// Copilot-family gate. M2-03 was accepted on 2026-12-21, so Copilot-family
-    /// tasks are enabled by default; set to false to restore the old gate.
-    pub allow_copilot: bool,
+    /// Optional IPv4 CIDR allowlist (e.g. `192.168.193.0/24`). When non-empty,
+    /// loopback and matching IPv4 peers are accepted; all others get 403.
+    pub allowed_cidrs: Vec<(Ipv4Addr, u8)>,
+    /// Optional explicit proxy URL for MaaCore manifest/asset downloads
+    /// (e.g. `http://127.0.0.1:7890`). Falls back to env vars when unset.
+    pub download_proxy: Option<String>,
+    /// When `true` (default), `Fight` and `Copilot`-family tasks force `stone = 0`
+    /// and reject any non-zero `stone`. Hot-reloadable via `PATCH /admin/config`.
+    pub enforce_no_stone: bool,
 }
 
 impl Default for ServerConfig {
@@ -93,9 +104,49 @@ impl Default for ServerConfig {
             playcover_launchers: HashMap::new(),
             admin_token: None,
             admin_write_token: None,
-            allow_copilot: true,
+            allowed_cidrs: Vec::new(),
+            download_proxy: None,
+            enforce_no_stone: true,
         }
     }
+}
+
+/// Parse an IPv4 CIDR string such as `192.168.193.0/24`.
+pub fn parse_ipv4_cidr(raw: &str) -> Result<(Ipv4Addr, u8), String> {
+    let (addr, prefix) = raw
+        .split_once('/')
+        .ok_or_else(|| format!("invalid CIDR (expected a.b.c.d/prefix): {raw}"))?;
+    let ip: Ipv4Addr = addr
+        .parse()
+        .map_err(|_| format!("invalid IPv4 address in CIDR: {raw}"))?;
+    let bits: u8 = prefix
+        .parse()
+        .map_err(|_| format!("invalid prefix length in CIDR: {raw}"))?;
+    if bits > 32 {
+        return Err(format!("CIDR prefix out of range (0..=32): {raw}"));
+    }
+    Ok((ip, bits))
+}
+
+fn ip_allowed(peer: IpAddr, cidrs: &[(Ipv4Addr, u8)]) -> bool {
+    if cidrs.is_empty() || peer.is_loopback() {
+        return true;
+    }
+    let ip = match peer {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4,
+            None => return false,
+        },
+    };
+    let ip_bits = u32::from(ip);
+    cidrs.iter().any(|&(net, prefix)| {
+        if prefix == 0 {
+            return true;
+        }
+        let mask = !0u32 << (32 - prefix);
+        (ip_bits & mask) == (u32::from(net) & mask)
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +155,9 @@ struct RuntimeConfig {
     max_body_bytes: usize,
     default_wait_job_ms: u64,
     max_wait_job_ms: u64,
+    download_proxy: Option<String>,
+    playcover_launchers: HashMap<String, PlayCoverLaunchConfig>,
+    enforce_no_stone: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +220,103 @@ pub struct Server {
     inner: Arc<ServerInner>,
 }
 
+const MAX_STATUS_EVENTS: usize = 500;
+const SSE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug)]
+struct StatusEvent {
+    seq: u64,
+    kind: &'static str,
+    ts_ms: u64,
+    data: Value,
+}
+
+struct EventHubState {
+    next_seq: u64,
+    buffer: VecDeque<StatusEvent>,
+}
+
+struct EventHub {
+    state: Mutex<EventHubState>,
+    notify: Condvar,
+}
+
+enum WaitEvents {
+    Events(Vec<StatusEvent>),
+    Resync { earliest_seq: u64, latest_seq: u64 },
+    Heartbeat,
+}
+
+impl EventHub {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(EventHubState {
+                next_seq: 1,
+                buffer: VecDeque::new(),
+            }),
+            notify: Condvar::new(),
+        }
+    }
+
+    fn publish(&self, kind: &'static str, data: Value) {
+        let mut state = self.state.lock().unwrap();
+        let seq = state.next_seq;
+        state.next_seq += 1;
+        state.buffer.push_back(StatusEvent {
+            seq,
+            kind,
+            ts_ms: now_ms(),
+            data,
+        });
+        while state.buffer.len() > MAX_STATUS_EVENTS {
+            state.buffer.pop_front();
+        }
+        drop(state);
+        self.notify.notify_all();
+    }
+
+    fn wait_after(&self, last_seq: u64, timeout: Duration) -> WaitEvents {
+        let state = self.state.lock().unwrap();
+        let (state, _) = self
+            .notify
+            .wait_timeout_while(state, timeout, |s| {
+                s.buffer.back().is_none_or(|ev| ev.seq <= last_seq)
+            })
+            .unwrap();
+        let Some(latest) = state.buffer.back() else {
+            return WaitEvents::Heartbeat;
+        };
+        if latest.seq <= last_seq {
+            return WaitEvents::Heartbeat;
+        }
+        if let Some(earliest) = state.buffer.front()
+            && last_seq > 0
+            && last_seq + 1 < earliest.seq
+        {
+            return WaitEvents::Resync {
+                earliest_seq: earliest.seq,
+                latest_seq: latest.seq,
+            };
+        }
+        let events = state
+            .buffer
+            .iter()
+            .filter(|ev| ev.seq > last_seq)
+            .cloned()
+            .collect();
+        WaitEvents::Events(events)
+    }
+
+    fn latest_seq(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap()
+            .buffer
+            .back()
+            .map_or(0, |ev| ev.seq)
+    }
+}
+
 struct ServerInner {
     engine: Mutex<Engine>,
     config: ServerConfig,
@@ -177,6 +328,7 @@ struct ServerInner {
     daemon_logs: Mutex<VecDeque<Value>>,
     launcher: Arc<dyn GameLauncher>,
     device_ops: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    events: EventHub,
 }
 
 impl Server {
@@ -194,6 +346,9 @@ impl Server {
             max_body_bytes: config.max_body_bytes,
             default_wait_job_ms: config.default_wait_job_ms,
             max_wait_job_ms: config.max_wait_job_ms,
+            download_proxy: config.download_proxy.clone(),
+            playcover_launchers: config.playcover_launchers.clone(),
+            enforce_no_stone: config.enforce_no_stone,
         };
         Self {
             inner: Arc::new(ServerInner {
@@ -207,6 +362,7 @@ impl Server {
                 daemon_logs: Mutex::new(VecDeque::new()),
                 launcher,
                 device_ops: Mutex::new(HashMap::new()),
+                events: EventHub::new(),
             }),
         }
     }
@@ -239,11 +395,17 @@ impl Server {
         logs.push_back(entry);
     }
 
+    /// Publish a lightweight control-plane event to SSE subscribers (`/events`).
+    pub fn publish_event(&self, kind: &'static str, data: Value) {
+        self.inner.events.publish(kind, data);
+    }
+
     /// Reflect a non-ready resource loading state in `maa_get_capabilities`.
     pub fn set_loading_state(&self, state: impl Into<String>) {
         let state = state.into();
         self.log("info", format!("loading_state -> {state}"));
-        *self.inner.loading_state.lock().unwrap() = state;
+        *self.inner.loading_state.lock().unwrap() = state.clone();
+        self.publish_event("server.state", json!({ "loading_state": state }));
     }
 
     /// Replace the engine after a background MaaCore resource load finishes.
@@ -313,16 +475,16 @@ impl Server {
         if !self.origin_allowed(request) {
             return admin_error(403, "FORBIDDEN_ORIGIN", "origin is not allowed");
         }
-        if matches!(request.method.as_str(), "POST" | "PATCH") {
+        if matches!(request.method.as_str(), "POST" | "PATCH" | "DELETE") {
             return self.handle_admin_write(route, request);
         }
         if request.method != "GET" {
             return admin_error(
                 405,
                 "METHOD_NOT_ALLOWED",
-                "only GET, POST and PATCH are supported on /admin/*",
+                "only GET, POST, PATCH and DELETE are supported on /admin/*",
             )
-            .with_header("Allow", "GET, POST, PATCH");
+            .with_header("Allow", "GET, POST, PATCH, DELETE");
         }
         if let Err(response) = self.authenticate_admin(request) {
             return response;
@@ -336,6 +498,7 @@ impl Server {
             "/admin/logs/maacore" => self.admin_maacore_log(&params),
             "/admin/logs/daemon" => self.admin_daemon_log(&params),
             "/admin/install" => self.admin_install(),
+            "/admin/install/check" => self.admin_install_check(),
             "/admin/config" => self.admin_config(),
             _ => {
                 if let Some(rest) = route.strip_prefix("/admin/devices/")
@@ -429,8 +592,40 @@ impl Server {
         if request.method == "PATCH" && route == "/admin/config" {
             return self.admin_patch_config(&request.body);
         }
+        if request.method == "DELETE"
+            && let Some(device_id) = route.strip_prefix("/admin/devices/")
+            && !device_id.is_empty()
+            && !device_id.contains('/')
+        {
+            return self.admin_remove_device(device_id);
+        }
         if request.method != "POST" {
             return admin_error(405, "METHOD_NOT_ALLOWED", "method not allowed for route");
+        }
+        if route == "/admin/devices" {
+            return self.admin_add_device(&request.body);
+        }
+        if route == "/admin/install/update" {
+            return self.admin_install_update();
+        }
+        if route == "/admin/restart" {
+            self.log("info", "admin requested daemon restart");
+            self.publish_event(
+                "server.state",
+                json!({ "loading_state": "restarting", "source": "admin" }),
+            );
+            self.publish_event("admin.action", json!({ "action": "restart" }));
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                std::process::exit(0);
+            });
+            return HttpResponse::json(
+                202,
+                json!({
+                    "status": "restarting",
+                    "note": "daemon is exiting to apply updated MaaCore; restart with supervisor/launchd if not auto-managed"
+                }),
+            );
         }
         if let Some(rest) = route.strip_prefix("/admin/jobs/")
             && let Some(job_id) = rest.strip_suffix("/cancel")
@@ -440,7 +635,15 @@ impl Server {
             let id = JobId::new(job_id);
             self.log("info", format!("admin cancel job {job_id}"));
             return match self.engine().cancel_job(&id) {
-                Ok(status) => HttpResponse::json(200, serde_json::to_value(status).unwrap()),
+                Ok(status) => {
+                    let val = serde_json::to_value(&status).unwrap();
+                    self.publish_event("job.updated", val.clone());
+                    self.publish_event(
+                        "admin.action",
+                        json!({ "action": "cancel_job", "job_id": job_id }),
+                    );
+                    HttpResponse::json(200, val)
+                }
                 Err(error @ ToolError::JobNotFound(_)) => tool_error_http(404, &error),
                 Err(error) => tool_error_http(500, &error),
             };
@@ -453,9 +656,43 @@ impl Server {
                 let lock = self.device_op_lock(device_id);
                 let _guard = lock.lock().unwrap();
                 let id = DeviceId::new(device_id);
+                if let Some(config) = self.playcover_launcher(device_id) {
+                    let _ = self.inner.launcher.focus(&config);
+                }
                 self.log("info", format!("admin connect device {device_id}"));
                 return match self.engine().connect(&id) {
-                    Ok(status) => HttpResponse::json(200, serde_json::to_value(status).unwrap()),
+                    Ok(status) => {
+                        let val = serde_json::to_value(&status).unwrap();
+                        self.publish_event("device.updated", val.clone());
+                        self.publish_event(
+                            "admin.action",
+                            json!({ "action": "connect", "device_id": device_id }),
+                        );
+                        HttpResponse::json(200, val)
+                    }
+                    Err(error @ ToolError::DeviceNotFound(_)) => tool_error_http(404, &error),
+                    Err(error @ ToolError::DeviceBusy { .. }) => tool_error_http(409, &error),
+                    Err(error) => tool_error_http(500, &error),
+                };
+            }
+            if let Some(device_id) = rest.strip_suffix("/disconnect")
+                && !device_id.is_empty()
+                && !device_id.contains('/')
+            {
+                let lock = self.device_op_lock(device_id);
+                let _guard = lock.lock().unwrap();
+                let id = DeviceId::new(device_id);
+                self.log("info", format!("admin disconnect device {device_id}"));
+                return match self.engine().disconnect(&id) {
+                    Ok(status) => {
+                        let val = serde_json::to_value(&status).unwrap();
+                        self.publish_event("device.updated", val.clone());
+                        self.publish_event(
+                            "admin.action",
+                            json!({ "action": "disconnect", "device_id": device_id }),
+                        );
+                        HttpResponse::json(200, val)
+                    }
                     Err(error @ ToolError::DeviceNotFound(_)) => tool_error_http(404, &error),
                     Err(error @ ToolError::DeviceBusy { .. }) => tool_error_http(409, &error),
                     Err(error) => tool_error_http(500, &error),
@@ -487,8 +724,244 @@ impl Server {
                     Err(failure) => admin_error(400, "INVALID_PARAMS", &failure.message),
                 };
             }
+            if let Some(device_id) = rest.strip_suffix("/click")
+                && !device_id.is_empty()
+                && !device_id.contains('/')
+            {
+                return self.admin_device_click(device_id, &request.body);
+            }
         }
         admin_error(404, "NOT_FOUND", "unknown admin write endpoint")
+    }
+
+    fn playcover_launcher(&self, device_id: &str) -> Option<PlayCoverLaunchConfig> {
+        self.inner
+            .runtime
+            .lock()
+            .unwrap()
+            .playcover_launchers
+            .get(device_id)
+            .cloned()
+    }
+
+    fn admin_add_device(&self, body: &[u8]) -> HttpResponse {
+        let Ok(value) = serde_json::from_slice::<Value>(body) else {
+            return admin_error(400, "INVALID_PARAMS", "body must be valid JSON");
+        };
+        let Some(device_id) = value
+            .get("device_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return admin_error(400, "INVALID_PARAMS", "device_id is required");
+        };
+        let address = value
+            .get("address")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let bundle_id = value
+            .get("bundle_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let id = DeviceId::new(device_id);
+        let status = match self.engine().add_device(&id, address) {
+            Ok(status) => status,
+            Err(error @ ToolError::InvalidParams(_)) => return tool_error_http(400, &error),
+            Err(error) => return tool_error_http(500, &error),
+        };
+        if let Some(addr) = address {
+            let bundle = bundle_id.unwrap_or("com.hypergryph.arknights");
+            self.inner
+                .runtime
+                .lock()
+                .unwrap()
+                .playcover_launchers
+                .insert(
+                    device_id.to_owned(),
+                    PlayCoverLaunchConfig::new(bundle, addr),
+                );
+        }
+        self.log("info", format!("admin added device {device_id}"));
+        let val = serde_json::to_value(&status).unwrap();
+        self.publish_event("device.updated", val.clone());
+        self.publish_event(
+            "admin.action",
+            json!({ "action": "add_device", "device_id": device_id }),
+        );
+        HttpResponse::json(201, val)
+    }
+
+    fn admin_remove_device(&self, device_id: &str) -> HttpResponse {
+        let id = DeviceId::new(device_id);
+        match self.engine().remove_device(&id) {
+            Ok(()) => {
+                self.inner
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .playcover_launchers
+                    .remove(device_id);
+                self.log("info", format!("admin removed device {device_id}"));
+                let val = json!({ "device_id": device_id, "removed": true });
+                self.publish_event("device.updated", val.clone());
+                self.publish_event(
+                    "admin.action",
+                    json!({ "action": "remove_device", "device_id": device_id }),
+                );
+                HttpResponse::json(200, val)
+            }
+            Err(error @ ToolError::DeviceNotFound(_)) => tool_error_http(404, &error),
+            Err(error @ ToolError::DeviceBusy { .. }) => tool_error_http(409, &error),
+            Err(error) => tool_error_http(500, &error),
+        }
+    }
+
+    fn admin_device_click(&self, device_id: &str, body: &[u8]) -> HttpResponse {
+        let Ok(value) = serde_json::from_slice::<Value>(body) else {
+            return admin_error(400, "INVALID_PARAMS", "body must be valid JSON");
+        };
+        let (Some(nx), Some(ny)) = (
+            value.get("nx").and_then(Value::as_f64),
+            value.get("ny").and_then(Value::as_f64),
+        ) else {
+            return admin_error(400, "INVALID_PARAMS", "body must include numeric nx and ny");
+        };
+        let id = DeviceId::new(device_id);
+        let status = match self.engine().device_status(&id) {
+            Ok(status) => status,
+            Err(error @ ToolError::DeviceNotFound(_)) => return tool_error_http(404, &error),
+            Err(error) => return tool_error_http(500, &error),
+        };
+        if let Some(job_id) = status.active_job {
+            return tool_error_http(
+                409,
+                &ToolError::DeviceBusy {
+                    device_id: id,
+                    job_id,
+                },
+            );
+        }
+        let Some(config) = self.playcover_launcher(device_id) else {
+            return admin_error(
+                409,
+                "CLICK_UNSUPPORTED",
+                "PlayCover launcher is not configured for this device",
+            );
+        };
+        let _ = self.inner.launcher.focus(&config);
+        match click_normalized(&config.address, nx, ny, Duration::from_secs(3)) {
+            Ok((x, y, width, height)) => {
+                self.log(
+                    "info",
+                    format!("admin click {device_id} ({x},{y}) on {width}x{height}"),
+                );
+                let val = json!({
+                    "device_id": device_id,
+                    "x": x,
+                    "y": y,
+                    "width": width,
+                    "height": height,
+                });
+                self.publish_event(
+                    "admin.action",
+                    json!({ "action": "click", "device_id": device_id, "x": x, "y": y }),
+                );
+                HttpResponse::json(200, val)
+            }
+            Err(message) => admin_error(500, "CLICK_FAILED", &message),
+        }
+    }
+
+    fn admin_install_check(&self) -> HttpResponse {
+        let Some(root) = &self.inner.config.install_root else {
+            return admin_error(
+                409,
+                "INSTALL_UNCONFIGURED",
+                "install_root is not configured",
+            );
+        };
+        let paths = InstallPaths::new(root.clone());
+        let current = paths.read_record().ok().map(|r| r.version);
+        let url = manifest_url(DEFAULT_MANIFEST_BASE, DEFAULT_CHANNEL);
+        let proxy = self.inner.runtime.lock().unwrap().download_proxy.clone();
+        let client = match UreqClient::with_proxy(proxy.as_deref()) {
+            Ok(client) => client,
+            Err(error) => return admin_error(400, "INVALID_PROXY", &error),
+        };
+        let bytes = match client.get(&url) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return admin_error(502, "MANIFEST_FETCH_FAILED", &error);
+            }
+        };
+        let manifest = match parse_manifest(&bytes) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                return admin_error(502, "MANIFEST_PARSE_FAILED", &error);
+            }
+        };
+        let latest = manifest.version.clone();
+        let asset_name = manifest.asset_for_platform().map(|a| a.name.clone());
+        let update_available = current.as_deref() != Some(latest.as_str());
+        HttpResponse::json(
+            200,
+            json!({
+                "channel": DEFAULT_CHANNEL,
+                "current_version": current,
+                "latest_version": latest,
+                "update_available": update_available,
+                "asset_name": asset_name,
+            }),
+        )
+    }
+
+    fn admin_install_update(&self) -> HttpResponse {
+        let Some(root) = &self.inner.config.install_root else {
+            return admin_error(
+                409,
+                "INSTALL_UNCONFIGURED",
+                "install_root is not configured",
+            );
+        };
+        let paths = InstallPaths::new(root.clone());
+        let url = manifest_url(DEFAULT_MANIFEST_BASE, DEFAULT_CHANNEL);
+        let proxy = self.inner.runtime.lock().unwrap().download_proxy.clone();
+        let client = match UreqClient::with_proxy(proxy.as_deref()) {
+            Ok(client) => client,
+            Err(error) => return admin_error(400, "INVALID_PROXY", &error),
+        };
+        let bytes = match client.get(&url) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return admin_error(502, "MANIFEST_FETCH_FAILED", &error);
+            }
+        };
+        let manifest = match parse_manifest(&bytes) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                return admin_error(502, "MANIFEST_PARSE_FAILED", &error);
+            }
+        };
+        match install_manifest(&paths, &client, &manifest, DEFAULT_CHANNEL, true) {
+            Ok(record) => {
+                self.log(
+                    "info",
+                    format!("admin updated MaaCore to {}", record.version),
+                );
+                HttpResponse::json(
+                    200,
+                    json!({
+                        "installed_version": record.version,
+                        "restart_required": true,
+                    }),
+                )
+            }
+            Err(error) => admin_error(500, "INSTALL_UPDATE_FAILED", &error),
+        }
     }
 
     fn admin_patch_config(&self, body: &[u8]) -> HttpResponse {
@@ -554,6 +1027,37 @@ impl Server {
                             400,
                             "INVALID_PARAMS",
                             "allowed_origins must be an array of strings",
+                        );
+                    }
+                },
+                "download_proxy" => match val {
+                    Value::Null => updated.download_proxy = None,
+                    Value::String(s) => {
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() {
+                            updated.download_proxy = None;
+                        } else {
+                            if let Err(err) = UreqClient::with_proxy(Some(trimmed)) {
+                                return admin_error(400, "INVALID_PARAMS", &err);
+                            }
+                            updated.download_proxy = Some(trimmed.to_owned());
+                        }
+                    }
+                    _ => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "download_proxy must be a string or null",
+                        );
+                    }
+                },
+                "enforce_no_stone" => match val.as_bool() {
+                    Some(enabled) => updated.enforce_no_stone = enabled,
+                    None => {
+                        return admin_error(
+                            400,
+                            "INVALID_PARAMS",
+                            "enforce_no_stone must be a boolean",
                         );
                     }
                 },
@@ -631,8 +1135,7 @@ impl Server {
                 "loading_state": loading,
                 "capabilities": capabilities,
                 "guards": {
-                    "allow_copilot": self.inner.config.allow_copilot,
-                    "fight_stone_locked": true,
+                    "enforce_no_stone": self.inner.runtime.lock().unwrap().enforce_no_stone,
                 },
                 "device_total": devices.len(),
                 "device_counts": device_counts,
@@ -653,12 +1156,7 @@ impl Server {
                 } else {
                     serde_json::to_value(&status).unwrap()
                 };
-                if let Some(launch) = self
-                    .inner
-                    .config
-                    .playcover_launchers
-                    .get(status.device_id.as_str())
-                {
+                if let Some(launch) = self.playcover_launcher(status.device_id.as_str()) {
                     value["playtools_address"] = json!(launch.address);
                     value["playtools_reachable"] =
                         json!(is_open(&launch.address, launch.probe_timeout));
@@ -669,9 +1167,59 @@ impl Server {
         HttpResponse::json(200, json!({"loading_state": loading, "devices": items}))
     }
 
+    /// Best-effort auto-connect for every configured PlayCover device whose
+    /// PlayTools TCP port is already reachable. Does not steal window focus.
+    pub fn auto_connect_reachable(&self) {
+        let devices: Vec<String> = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap()
+            .playcover_launchers
+            .keys()
+            .cloned()
+            .collect();
+        for device_id in devices {
+            self.maybe_auto_connect(&device_id);
+        }
+    }
+
+    fn maybe_auto_connect(&self, device_id: &str) {
+        let lock = self.device_op_lock(device_id);
+        let _guard = lock.lock().unwrap();
+        self.maybe_auto_connect_locked(device_id);
+    }
+
+    fn maybe_auto_connect_locked(&self, device_id: &str) {
+        let Some(config) = self.playcover_launcher(device_id) else {
+            return;
+        };
+        let id = DeviceId::new(device_id);
+        let Ok(status) = self.engine().device_status(&id) else {
+            return;
+        };
+        if !matches!(
+            status.state,
+            DeviceState::Idle | DeviceState::Disconnected | DeviceState::Reconnecting
+        ) {
+            return;
+        }
+        if !is_open(&config.address, config.probe_timeout) {
+            return;
+        }
+        match self.engine().connect(&id) {
+            Ok(_) => self.log("info", format!("auto-connected device {device_id}")),
+            Err(error) => self.log(
+                "warn",
+                format!("auto-connect failed for {device_id}: {error}"),
+            ),
+        }
+    }
+
     fn admin_device_screenshot(&self, device_id: &str) -> HttpResponse {
         let device_lock = self.device_op_lock(device_id);
         let _guard = device_lock.lock().unwrap();
+        self.maybe_auto_connect_locked(device_id);
         let device = DeviceId::new(device_id);
         match self.engine().screenshot(&device) {
             Ok(bytes) => HttpResponse {
@@ -952,7 +1500,7 @@ impl Server {
         let rt = self.inner.runtime.lock().unwrap().clone();
         let read_only_tokens = cfg.tokens.iter().filter(|t| t.read_only).count();
         let write_tokens = cfg.tokens.len().saturating_sub(read_only_tokens);
-        let playcover_devices: Vec<Value> = cfg
+        let playcover_devices: Vec<Value> = rt
             .playcover_launchers
             .iter()
             .map(|(device_id, launch)| {
@@ -978,14 +1526,15 @@ impl Server {
                     "audit_log_configured": cfg.audit_log.is_some(),
                     "maacore_log_configured": cfg.maacore_log.is_some(),
                     "install_root_configured": cfg.install_root.is_some(),
-                    "allow_copilot": cfg.allow_copilot,
                 },
                 "hot_reloadable": {
                     "allowed_origins": rt.allowed_origins,
                     "max_body_bytes": rt.max_body_bytes,
                     "default_wait_job_ms": rt.default_wait_job_ms,
                     "max_wait_job_ms": rt.max_wait_job_ms,
+                    "download_proxy": rt.download_proxy,
                     "playcover_launchers": playcover_devices,
+                    "enforce_no_stone": rt.enforce_no_stone,
                 },
             }),
         )
@@ -1245,6 +1794,9 @@ impl Server {
             }
             "maa_connect" => {
                 let device = DeviceId::new(require_str(args, "device_id")?);
+                if let Some(config) = self.playcover_launcher(device.as_str()) {
+                    let _ = self.inner.launcher.focus(&config);
+                }
                 tool_result(self.engine().connect(&device))
             }
             "maa_start_game" => self.start_game(args),
@@ -1276,7 +1828,9 @@ impl Server {
                 tool_result(self.engine().cancel_job(&job))
             }
             "maa_screenshot" => {
-                let device = DeviceId::new(require_str(args, "device_id")?);
+                let device_id = require_str(args, "device_id")?;
+                self.maybe_auto_connect_locked(device_id);
+                let device = DeviceId::new(device_id);
                 match self.engine().screenshot(&device) {
                     Ok(bytes) => Ok(json!({
                         "content": [{
@@ -1305,19 +1859,14 @@ impl Server {
                 job_id: job_id.clone(),
             }));
         }
-        let Some(config) = self
-            .inner
-            .config
-            .playcover_launchers
-            .get(device.as_str())
-            .cloned()
-        else {
+        let Some(config) = self.playcover_launcher(device.as_str()) else {
             return Ok(named_failure_result(
                 "START_FAILED",
                 "no PlayCover launcher is configured for this device",
             ));
         };
         if status.state == DeviceState::Ready || is_open(&config.address, config.probe_timeout) {
+            let _ = self.inner.launcher.focus(&config);
             return Ok(success(&json!({
                 "device_id": device.as_str(),
                 "state": "already_running",
@@ -1331,6 +1880,7 @@ impl Server {
         let deadline = started_at + config.launch_timeout;
         loop {
             if is_open(&config.address, config.probe_timeout) {
+                let _ = self.inner.launcher.focus(&config);
                 return Ok(success(&json!({
                     "device_id": device.as_str(),
                     "state": "started",
@@ -1350,7 +1900,9 @@ impl Server {
     }
 
     fn submit_job(&self, args: &Map<String, Value>) -> Result<Value, RpcFailure> {
-        let device = DeviceId::new(require_str(args, "device_id")?);
+        let device_id = require_str(args, "device_id")?;
+        self.maybe_auto_connect_locked(device_id);
+        let device = DeviceId::new(device_id);
         let raw_tasks = args
             .get("tasks")
             .and_then(Value::as_array)
@@ -1378,27 +1930,33 @@ impl Server {
             Ok(tasks) => tasks,
             Err(error) => return Ok(failure_result(&error)),
         };
-        tool_result(self.engine().submit(&device, tasks, idempotency_key))
+        let result = self.engine().submit(&device, tasks, idempotency_key);
+        if let Ok(ref submitted) = result
+            && let Ok(val) = serde_json::to_value(submitted)
+        {
+            self.publish_event("job.updated", val);
+        }
+        tool_result(result)
     }
 
-    /// M2-03 input gates applied before a job reaches the engine:
+    /// Stone-consumption guard applied before a job reaches the engine.
     ///
-    /// - Copilot-family tasks (`Copilot`, `SSSCopilot`, ...) are accepted by
-    ///   default since M2-03 was accepted (2026-12-21); setting
-    ///   `allow_copilot = false` restores the old reject gate.
-    /// - `Fight` gets `stone` forced to the integer 0; any other value is
-    ///   rejected instead of being silently rewritten.
+    /// When `enforce_no_stone` is enabled (the default), both `Fight` and
+    /// `Copilot`-family tasks get `stone` forced to integer `0` and any
+    /// non-zero `stone` is rejected instead of silently rewritten.
     fn apply_task_guards(&self, mut tasks: Vec<TaskSpec>) -> Result<Vec<TaskSpec>, ToolError> {
+        let enforce_no_stone = self.inner.runtime.lock().unwrap().enforce_no_stone;
+        if !enforce_no_stone {
+            self.log(
+                "warn",
+                "stone lock is disabled (enforce_no_stone=false); allowing job through",
+            );
+            return Ok(tasks);
+        }
         for task in &mut tasks {
-            if task.task_type.to_ascii_lowercase().contains("copilot")
-                && !self.inner.config.allow_copilot
-            {
-                return Err(ToolError::InvalidParams(format!(
-                    "{} is disabled by server configuration (allow_copilot=false)",
-                    task.task_type
-                )));
-            }
-            if task.task_type != "Fight" {
+            let is_stone_task = task.task_type == "Fight"
+                || task.task_type.to_ascii_lowercase().contains("copilot");
+            if !is_stone_task {
                 continue;
             }
             match &mut task.params {
@@ -1409,9 +1967,10 @@ impl Server {
                     if let Some(stone) = map.get("stone")
                         && !is_zero_number(stone)
                     {
-                        return Err(ToolError::InvalidParams(
-                            "Fight stone must be 0; stone consumption is disabled".into(),
-                        ));
+                        return Err(ToolError::InvalidParams(format!(
+                            "{} stone must be 0; stone lock is enabled (enforce_no_stone=true)",
+                            task.task_type
+                        )));
                     }
                     map.insert("stone".into(), json!(0));
                 }
@@ -1436,6 +1995,15 @@ impl Server {
         let Some(origin) = request.header("origin") else {
             return true;
         };
+        if let Some(host) = request.header("host") {
+            let origin_host = origin
+                .strip_prefix("http://")
+                .or_else(|| origin.strip_prefix("https://"))
+                .unwrap_or(origin);
+            if origin_host.eq_ignore_ascii_case(host) {
+                return true;
+            }
+        }
         self.inner
             .runtime
             .lock()
@@ -1733,6 +2301,16 @@ pub fn serve(listener: TcpListener, server: Server) -> io::Result<()> {
 }
 
 fn handle_connection(mut stream: TcpStream, server: &Server) -> io::Result<()> {
+    if !server.inner.config.allowed_cidrs.is_empty() {
+        let allowed = stream
+            .peer_addr()
+            .is_ok_and(|addr| ip_allowed(addr.ip(), &server.inner.config.allowed_cidrs));
+        if !allowed {
+            let response = admin_error(403, "FORBIDDEN", "client IP is not in allowed_cidrs");
+            write_response(&mut stream, &response)?;
+            return Ok(());
+        }
+    }
     let request = match read_request(&mut stream) {
         Ok(request) => request,
         Err(error) => {
@@ -1741,8 +2319,111 @@ fn handle_connection(mut stream: TcpStream, server: &Server) -> io::Result<()> {
             return Ok(());
         }
     };
+    let (route, query) = request
+        .path
+        .split_once('?')
+        .unwrap_or((request.path.as_str(), ""));
+    if matches!(route, "/events" | "/admin/events") {
+        return handle_sse_stream(&mut stream, server, query, &request);
+    }
     let response = server.handle(&request);
     write_response(&mut stream, &response)
+}
+
+fn handle_sse_stream(
+    stream: &mut TcpStream,
+    server: &Server,
+    query: &str,
+    request: &HttpRequest,
+) -> io::Result<()> {
+    if !server.origin_allowed(request) {
+        let response = admin_error(403, "FORBIDDEN_ORIGIN", "origin is not allowed");
+        return write_response(stream, &response);
+    }
+    if request.method != "GET" {
+        let response = admin_error(
+            405,
+            "METHOD_NOT_ALLOWED",
+            "only GET is supported on /events",
+        )
+        .with_header("Allow", "GET");
+        return write_response(stream, &response);
+    }
+    if let Err(response) = server.authenticate_admin(request) {
+        return write_response(stream, &response);
+    }
+
+    let params = parse_query(query);
+    let mut last_seq = request
+        .header("last-event-id")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .or_else(|| {
+            params
+                .get("since")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        })
+        .unwrap_or_else(|| server.inner.events.latest_seq());
+
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n";
+    stream.write_all(header.as_bytes())?;
+    let loading = server.inner.loading_state.lock().unwrap().clone();
+    let hello = json!({
+        "loading_state": loading,
+        "latest_seq": server.inner.events.latest_seq(),
+        "ts_ms": now_ms(),
+    });
+    write_sse_frame(stream, Some(last_seq), "connected", &hello)?;
+
+    loop {
+        match server
+            .inner
+            .events
+            .wait_after(last_seq, SSE_HEARTBEAT_INTERVAL)
+        {
+            WaitEvents::Events(events) => {
+                for ev in events {
+                    last_seq = ev.seq;
+                    let payload = json!({
+                        "seq": ev.seq,
+                        "ts_ms": ev.ts_ms,
+                        "data": ev.data,
+                    });
+                    write_sse_frame(stream, Some(ev.seq), ev.kind, &payload)?;
+                }
+            }
+            WaitEvents::Resync {
+                earliest_seq,
+                latest_seq,
+            } => {
+                last_seq = latest_seq;
+                write_sse_frame(
+                    stream,
+                    Some(latest_seq),
+                    "resync",
+                    &json!({ "earliest_seq": earliest_seq, "latest_seq": latest_seq }),
+                )?;
+            }
+            WaitEvents::Heartbeat => {
+                stream.write_all(b": ping\n\n")?;
+                stream.flush()?;
+            }
+        }
+    }
+}
+
+fn write_sse_frame(
+    stream: &mut TcpStream,
+    id: Option<u64>,
+    event: &str,
+    data: &Value,
+) -> io::Result<()> {
+    let mut frame = String::new();
+    if let Some(seq) = id {
+        frame.push_str(&format!("id: {seq}\n"));
+    }
+    frame.push_str(&format!("event: {event}\ndata: {data}\n\n"));
+    stream.write_all(frame.as_bytes())?;
+    stream.flush()
 }
 
 fn read_request(stream: &mut TcpStream) -> io::Result<HttpRequest> {

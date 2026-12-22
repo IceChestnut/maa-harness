@@ -195,8 +195,7 @@ fn admin_overview_devices_jobs_and_events_work_with_filters() {
 
     let overview = body_json(&req(&server, "GET", "/admin/overview", &[]));
     assert_eq!(overview["loading_state"], "ready");
-    assert_eq!(overview["guards"]["allow_copilot"], true);
-    assert_eq!(overview["guards"]["fight_stone_locked"], true);
+    assert_eq!(overview["guards"]["enforce_no_stone"], true);
     assert_eq!(overview["device_total"], 1);
     assert_eq!(overview["job_total"], 1);
     assert_eq!(overview["job_counts"]["succeeded"], 1);
@@ -580,4 +579,77 @@ fn admin_write_endpoints_enforce_separate_write_token_and_hot_reload_config() {
         .status,
         404
     );
+}
+
+#[test]
+fn sse_events_stream_pushes_updates_and_replays_last_event_id() {
+    let server = make_server(ServerConfig::default());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serve_server = server.clone();
+    std::thread::spawn(move || {
+        let _ = serve(listener, serve_server);
+    });
+
+    // Open a live SSE stream.
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    stream
+        .write_all(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .unwrap();
+
+    // Read headers + initial `connected` frame.
+    let mut buf = [0u8; 4096];
+    let mut initial = String::new();
+    for _ in 0..4 {
+        let n = stream.read(&mut buf).unwrap();
+        initial.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if initial.contains("event: connected") {
+            break;
+        }
+    }
+    assert!(initial.contains("text/event-stream"));
+    assert!(initial.contains("event: connected"));
+
+    // Trigger a dynamic device addition -> should push `device.updated` live.
+    let added = server.handle(&HttpRequest {
+        method: "POST".into(),
+        path: "/admin/devices".into(),
+        headers: vec![("Content-Type".into(), "application/json".into())],
+        body: json!({"device_id": "emu-2"}).to_string().into_bytes(),
+    });
+    assert_eq!(added.status, 201);
+
+    let mut collected = String::new();
+    for _ in 0..4 {
+        let n = stream.read(&mut buf).unwrap();
+        collected.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if collected.contains("event: device.updated") && collected.contains("emu-2") {
+            break;
+        }
+    }
+    assert!(collected.contains("event: device.updated"));
+    assert!(collected.contains("emu-2"));
+    drop(stream);
+
+    // Reconnect with `Last-Event-ID: 0` -> should replay the missed event immediately.
+    let mut replay = TcpStream::connect(addr).unwrap();
+    replay
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    replay
+        .write_all(b"GET /admin/events HTTP/1.1\r\nHost: 127.0.0.1\r\nLast-Event-ID: 0\r\n\r\n")
+        .unwrap();
+    let mut replayed = String::new();
+    for _ in 0..4 {
+        let n = replay.read(&mut buf).unwrap();
+        replayed.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if replayed.contains("event: device.updated") && replayed.contains("emu-2") {
+            break;
+        }
+    }
+    assert!(replayed.contains("event: device.updated"));
+    assert!(replayed.contains("emu-2"));
 }

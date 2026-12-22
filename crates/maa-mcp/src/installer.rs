@@ -111,14 +111,25 @@ pub struct UreqClient {
 
 impl UreqClient {
     pub fn new() -> Self {
+        Self::with_proxy(None).expect("default proxy config is always valid")
+    }
+
+    /// Build an HTTP client using an explicit proxy URL (e.g.
+    /// `http://127.0.0.1:7890`). When `None` or empty, falls back to standard
+    /// proxy environment variables (`HTTPS_PROXY` etc.).
+    pub fn with_proxy(proxy_url: Option<&str>) -> Result<Self, String> {
         let mut config =
             ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120)));
-        // Honor the standard proxy environment (HTTPS_PROXY etc.); without it
-        // this is a direct connection, same as before.
-        config = config.proxy(ureq::Proxy::try_from_env());
-        Self {
+        let proxy = match proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(url) => {
+                Some(ureq::Proxy::new(url).map_err(|e| format!("invalid proxy URL: {e}"))?)
+            }
+            None => ureq::Proxy::try_from_env(),
+        };
+        config = config.proxy(proxy);
+        Ok(Self {
             agent: config.build().into(),
-        }
+        })
     }
 }
 

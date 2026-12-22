@@ -238,7 +238,7 @@ struct DeviceRuntime {
 /// MaaCore C API. One `AsstHandle` is created per configured device.
 pub struct MaaCoreBackend {
     api: Arc<MaaCoreApi>,
-    devices: Vec<Arc<DeviceRuntime>>,
+    devices: Mutex<Vec<Arc<DeviceRuntime>>>,
     task_types: Vec<String>,
     core_version: String,
     resource_version: Option<String>,
@@ -299,7 +299,7 @@ impl MaaCoreBackend {
 
         Ok(Self {
             api,
-            devices,
+            devices: Mutex::new(devices),
             task_types: config.task_types,
             core_version,
             resource_version: config.resource_version,
@@ -307,17 +307,21 @@ impl MaaCoreBackend {
         })
     }
 
-    fn device(&self, device_id: &DeviceId) -> Result<&Arc<DeviceRuntime>, ToolError> {
+    fn device(&self, device_id: &DeviceId) -> Result<Arc<DeviceRuntime>, ToolError> {
         self.devices
+            .lock()
+            .unwrap()
             .iter()
             .find(|device| &device.id == device_id)
+            .cloned()
             .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))
     }
 }
 
 impl Drop for MaaCoreBackend {
     fn drop(&mut self) {
-        for device in &self.devices {
+        let devices = self.devices.get_mut().unwrap();
+        for device in devices.drain(..) {
             let handle = device.handle.swap(std::ptr::null_mut(), Ordering::SeqCst);
             if !handle.is_null() {
                 unsafe { (self.api.asst_destroy)(handle) };
@@ -337,9 +341,57 @@ impl Backend for MaaCoreBackend {
 
     fn devices(&self) -> Vec<DeviceId> {
         self.devices
+            .lock()
+            .unwrap()
             .iter()
             .map(|device| device.id.clone())
             .collect()
+    }
+
+    fn add_device(&self, device_id: &DeviceId, address: Option<&str>) -> Result<(), ToolError> {
+        let address = address
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ToolError::InvalidParams("address is required for MaaCore".into()))?;
+        let mut devices = self.devices.lock().unwrap();
+        if devices.iter().any(|d| &d.id == device_id) {
+            return Err(ToolError::InvalidParams(format!(
+                "device {device_id} already exists"
+            )));
+        }
+        let device_config = MaaCoreDeviceConfig::playcover(device_id.as_str(), address);
+        let runtime = Arc::new(DeviceRuntime {
+            id: device_id.clone(),
+            config: device_config,
+            handle: AtomicPtr::new(std::ptr::null_mut()),
+            run: Mutex::new(RunState::default()),
+            done: Condvar::new(),
+        });
+        let context = Arc::as_ptr(&runtime) as *mut c_void;
+        let handle = unsafe { (self.api.asst_create_ex)(maa_core_callback, context) };
+        if handle.is_null() {
+            return Err(ToolError::Backend(
+                "AsstCreateEx returned a null handle".into(),
+            ));
+        }
+        runtime.handle.store(handle, Ordering::SeqCst);
+        devices.push(runtime);
+        Ok(())
+    }
+
+    fn remove_device(&self, device_id: &DeviceId) -> Result<(), ToolError> {
+        let removed = {
+            let mut devices = self.devices.lock().unwrap();
+            let Some(pos) = devices.iter().position(|d| &d.id == device_id) else {
+                return Err(ToolError::DeviceNotFound(device_id.clone()));
+            };
+            devices.remove(pos)
+        };
+        let handle = removed.handle.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !handle.is_null() {
+            unsafe { (self.api.asst_destroy)(handle) };
+        }
+        Ok(())
     }
 
     fn connect(&self, device_id: &DeviceId) -> Result<(), ToolError> {
@@ -396,7 +448,7 @@ impl Backend for MaaCoreBackend {
             unsafe { (self.api.asst_stop)(handle) };
             unsafe { (self.api.asst_destroy)(handle) };
         }
-        let context = Arc::as_ptr(device) as *mut c_void;
+        let context = Arc::as_ptr(&device) as *mut c_void;
         let new_handle = unsafe { (self.api.asst_create_ex)(maa_core_callback, context) };
         if new_handle.is_null() {
             return Err(ToolError::Backend(
@@ -422,7 +474,7 @@ impl Backend for MaaCoreBackend {
         let mut appended = 0usize;
         for (index, task) in request.tasks.iter().enumerate() {
             let Ok(task_type) = CString::new(task.task_type.as_str()) else {
-                return self.abort_run(device, "invalid_task_type", "task type contains NUL");
+                return self.abort_run(&device, "invalid_task_type", "task type contains NUL");
             };
             let params = if task.params.is_null() {
                 serde_json::json!({})
@@ -430,21 +482,21 @@ impl Backend for MaaCoreBackend {
                 task.params.clone()
             };
             let Ok(params) = CString::new(params.to_string()) else {
-                return self.abort_run(device, "invalid_task_params", "task params contains NUL");
+                return self.abort_run(&device, "invalid_task_params", "task params contains NUL");
             };
             let task_id =
                 unsafe { (self.api.asst_append_task)(handle, task_type.as_ptr(), params.as_ptr()) };
             if task_id == 0 {
-                return self.abort_run(device, "append_task_failed", "AsstAppendTask returned 0");
+                return self.abort_run(&device, "append_task_failed", "AsstAppendTask returned 0");
             }
             device.run.lock().unwrap().task_index.push((task_id, index));
             appended += 1;
         }
         if appended == 0 {
-            return self.abort_run(device, "empty_task_list", "a job needs at least one task");
+            return self.abort_run(&device, "empty_task_list", "a job needs at least one task");
         }
         if unsafe { (self.api.asst_start)(handle) } != 1 {
-            return self.abort_run(device, "start_failed", "AsstStart returned false");
+            return self.abort_run(&device, "start_failed", "AsstStart returned false");
         }
 
         let mut stop_sent = false;
@@ -471,7 +523,8 @@ impl Backend for MaaCoreBackend {
     }
 
     fn cancel(&self, job_id: &JobId) -> Result<(), ToolError> {
-        for device in &self.devices {
+        let devices: Vec<Arc<DeviceRuntime>> = self.devices.lock().unwrap().clone();
+        for device in &devices {
             let matches = device.run.lock().unwrap().job.as_ref() == Some(job_id);
             if matches {
                 let handle = device.handle.load(Ordering::SeqCst);

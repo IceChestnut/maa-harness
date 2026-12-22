@@ -3,6 +3,7 @@
 use crate::tool::backend::{Backend, BackendEvent, Capabilities, RunOutcome, RunRequest};
 use crate::tool::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
 use serde_json::json;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
@@ -16,7 +17,7 @@ pub enum FakeMode {
 
 /// Backend that fabricates callbacks without touching a device or native library.
 pub struct FakeBackend {
-    devices: Vec<DeviceId>,
+    devices: Mutex<Vec<DeviceId>>,
     task_types: Vec<String>,
     step_delay: Duration,
     mode: FakeMode,
@@ -25,7 +26,7 @@ pub struct FakeBackend {
 impl FakeBackend {
     pub fn new(devices: &[&str]) -> Self {
         Self {
-            devices: devices.iter().map(|id| DeviceId::new(*id)).collect(),
+            devices: Mutex::new(devices.iter().map(|id| DeviceId::new(*id)).collect()),
             task_types: vec![
                 "StartUp".into(),
                 "Fight".into(),
@@ -61,11 +62,11 @@ impl Backend for FakeBackend {
     }
 
     fn devices(&self) -> Vec<DeviceId> {
-        self.devices.clone()
+        self.devices.lock().unwrap().clone()
     }
 
     fn connect(&self, device: &DeviceId) -> Result<(), ToolError> {
-        if self.devices.contains(device) {
+        if self.devices.lock().unwrap().contains(device) {
             Ok(())
         } else {
             Err(ToolError::DeviceNotFound(device.clone()))
@@ -73,11 +74,31 @@ impl Backend for FakeBackend {
     }
 
     fn disconnect(&self, device: &DeviceId) -> Result<(), ToolError> {
-        if self.devices.contains(device) {
+        if self.devices.lock().unwrap().contains(device) {
             Ok(())
         } else {
             Err(ToolError::DeviceNotFound(device.clone()))
         }
+    }
+
+    fn add_device(&self, device: &DeviceId, _address: Option<&str>) -> Result<(), ToolError> {
+        let mut devices = self.devices.lock().unwrap();
+        if devices.contains(device) {
+            return Err(ToolError::InvalidParams(format!(
+                "device {device} already exists"
+            )));
+        }
+        devices.push(device.clone());
+        Ok(())
+    }
+
+    fn remove_device(&self, device: &DeviceId) -> Result<(), ToolError> {
+        let mut devices = self.devices.lock().unwrap();
+        let Some(pos) = devices.iter().position(|d| d == device) else {
+            return Err(ToolError::DeviceNotFound(device.clone()));
+        };
+        devices.remove(pos);
+        Ok(())
     }
 
     fn run(&self, request: RunRequest) -> RunOutcome {

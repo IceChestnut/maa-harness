@@ -83,4 +83,16 @@ pub trait Backend: Send + Sync + 'static {
     fn is_connected(&self, _device: &DeviceId) -> bool {
         true
     }
+    /// Optionally register a new device at runtime without restarting the daemon.
+    fn add_device(&self, _device: &DeviceId, _address: Option<&str>) -> Result<(), ToolError> {
+        Err(ToolError::InvalidParams(
+            "backend does not support adding devices at runtime".into(),
+        ))
+    }
+    /// Optionally remove an idle device at runtime and release its backend handle.
+    fn remove_device(&self, _device: &DeviceId) -> Result<(), ToolError> {
+        Err(ToolError::InvalidParams(
+            "backend does not support removing devices at runtime".into(),
+        ))
+    }
 }

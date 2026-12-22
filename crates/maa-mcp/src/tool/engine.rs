@@ -339,6 +339,57 @@ impl Engine {
         Ok(slot.status(device_id))
     }
 
+    pub fn add_device(
+        &self,
+        device_id: &DeviceId,
+        address: Option<&str>,
+    ) -> Result<DeviceStatus, ToolError> {
+        if device_id.as_str().trim().is_empty() || device_id.as_str().contains('/') {
+            return Err(ToolError::InvalidParams("invalid device_id".into()));
+        }
+        {
+            let state = self.inner.state.lock().unwrap();
+            if state.devices.contains_key(device_id) {
+                return Err(ToolError::InvalidParams(format!(
+                    "device {device_id} already exists"
+                )));
+            }
+        }
+        self.inner.backend.add_device(device_id, address)?;
+        let mut state = self.inner.state.lock().unwrap();
+        let slot = DeviceSlot {
+            state: DeviceState::Idle,
+            active_job: None,
+            last_heartbeat_ms: None,
+            op: Arc::new(Mutex::new(())),
+        };
+        let status = slot.status(device_id);
+        state.devices.insert(device_id.clone(), slot);
+        Ok(status)
+    }
+
+    pub fn remove_device(&self, device_id: &DeviceId) -> Result<(), ToolError> {
+        let op = self.device_op(device_id)?;
+        let _guard = op.lock().unwrap();
+        {
+            let state = self.inner.state.lock().unwrap();
+            let slot = state
+                .devices
+                .get(device_id)
+                .ok_or_else(|| ToolError::DeviceNotFound(device_id.clone()))?;
+            if let Some(job_id) = &slot.active_job {
+                return Err(ToolError::DeviceBusy {
+                    device_id: device_id.clone(),
+                    job_id: job_id.clone(),
+                });
+            }
+        }
+        self.inner.backend.remove_device(device_id)?;
+        let mut state = self.inner.state.lock().unwrap();
+        state.devices.remove(device_id);
+        Ok(())
+    }
+
     pub fn submit(
         &self,
         device_id: &DeviceId,

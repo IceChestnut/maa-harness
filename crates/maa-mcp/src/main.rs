@@ -23,6 +23,7 @@ struct Options {
     tokens: Vec<AccessToken>,
     admin_token: Option<String>,
     admin_write_token: Option<String>,
+    allowed_cidrs: Vec<(std::net::Ipv4Addr, u8)>,
     origins: Vec<String>,
     audit_log: Option<PathBuf>,
     instance_lock: Option<PathBuf>,
@@ -31,18 +32,14 @@ struct Options {
     core_library: Option<PathBuf>,
     core_resource: Option<PathBuf>,
     core_user_dir: Option<PathBuf>,
-    /// Copilot-family gate (M2-03 accepted 2026-12-21). On by default;
-    /// `--allow-copilot` is kept for compatibility with old scripts.
-    allow_copilot: bool,
 }
 
 fn usage() -> &'static str {
     "usage: maa-mcp [--listen ADDR] [--device ID]... [--token TOKEN]... [--readonly-token TOKEN]...\n\
                     \x20             [--origin ORIGIN]... [--audit-log PATH] [--instance-lock PATH]\n\
-                    \x20             [--admin-token TOKEN] [--admin-write-token TOKEN]\n\
+                    \x20             [--admin-token TOKEN] [--admin-write-token TOKEN] [--allow-cidr CIDR]...\n\
                     \x20             [--playcover DEVICE=BUNDLE_ID@ADDRESS]... [--delay-ms N]\n\
                     \x20             [--maa-core-library PATH] [--maa-core-resource PATH] [--maa-core-user-dir PATH]\n\
-                    \x20             [--allow-copilot]  (deprecated: Copilot is allowed by default since M2-03 acceptance)\n\
                     \x20             maa-mcp install|update|verify|status [--root PATH] [--channel CHANNEL] ...\n\
      Defaults: --listen 127.0.0.1:8765 --device emu-1. Uses FakeBackend unless the two --maa-core-* paths are given."
 }
@@ -54,6 +51,7 @@ fn parse_args() -> Result<Options, String> {
         tokens: Vec::new(),
         admin_token: None,
         admin_write_token: None,
+        allowed_cidrs: Vec::new(),
         origins: Vec::new(),
         audit_log: None,
         instance_lock: None,
@@ -62,7 +60,6 @@ fn parse_args() -> Result<Options, String> {
         core_library: None,
         core_resource: None,
         core_user_dir: None,
-        allow_copilot: true,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -82,6 +79,12 @@ fn parse_args() -> Result<Options, String> {
             "--admin-token" => options.admin_token = Some(value("--admin-token")?),
             "--admin-write-token" => {
                 options.admin_write_token = Some(value("--admin-write-token")?)
+            }
+            "--allow-cidr" => {
+                let raw = value("--allow-cidr")?;
+                options
+                    .allowed_cidrs
+                    .push(maa_mcp::server::parse_ipv4_cidr(&raw)?);
             }
             "--origin" => options.origins.push(value("--origin")?),
             "--audit-log" => options.audit_log = Some(PathBuf::from(value("--audit-log")?)),
@@ -115,7 +118,7 @@ fn parse_args() -> Result<Options, String> {
             "--maa-core-user-dir" => {
                 options.core_user_dir = Some(PathBuf::from(value("--maa-core-user-dir")?))
             }
-            "--allow-copilot" => options.allow_copilot = true,
+            "--allow-copilot" => {}
             "--help" | "-h" => return Err(usage().into()),
             other => return Err(format!("unknown argument {other}\n{}", usage())),
         }
@@ -314,6 +317,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokens: options.tokens,
         admin_token: options.admin_token,
         admin_write_token: options.admin_write_token,
+        allowed_cidrs: options.allowed_cidrs,
         allowed_origins: options.origins,
         audit_log: options.audit_log,
         maacore_log: options
@@ -321,7 +325,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .as_ref()
             .map(|dir| dir.join("debug").join("asst.log")),
         install_root: Some(default_install_root()),
-        allow_copilot: options.allow_copilot,
         ..ServerConfig::default()
     };
     for (device, launch) in options.playcover {
@@ -351,6 +354,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(engine) => {
                     loading_server.set_engine(engine);
                     loading_server.set_loading_state("ready");
+                    loading_server.auto_connect_reachable();
                 }
                 Err(error) => {
                     eprintln!("maa-mcp: failed to start MaaCore engine: {error}");
