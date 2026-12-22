@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Harness 控制台</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --card:#171a21; --border:#262b36; --text:#e6e8ec; --muted:#9aa3b2; --ok:#2ecc71; --warn:#f39c12; --err:#e74c3c; --accent:#4ea1ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--border); background:var(--card); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:16px; margin:0; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input, select, button { background:#0c0e12; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button.primary { background:#1d3557; border-color:#2b548a; }
+  main { max-width:1360px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+  section { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; overflow:hidden; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#232834; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  .muted { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  pre { margin:0; padding:10px; background:#0b0d11; border:1px solid var(--border); border-radius:6px; max-height:260px; overflow:auto; font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap; word-break:break-word; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Game Harness 控制台 · 明日方舟</h1>
+  <div class="row">
+    <input id="account" type="text" value="default" placeholder="账号ID" style="width:110px">
+    <button class="primary" onclick="runAction('runs/daily', '日常任务')">运行日常</button>
+    <button onclick="runAction('sync/depot', '同步仓库')">同步仓库</button>
+    <button onclick="runAction('sync/operbox', '同步干员')">同步干员</button>
+    <button onclick="refreshAll()">刷新</button>
+    <span id="status" class="badge">准备中</span>
+  </div>
+</header>
+<main>
+  <div class="grid">
+    <section>
+      <h2>总览</h2>
+      <div id="overview" class="muted">加载中…</div>
+    </section>
+    <section>
+      <h2>干员 Box 摘要</h2>
+      <div id="operbox" class="muted">加载中…</div>
+    </section>
+    <section>
+      <h2>待人工处理 / 提醒</h2>
+      <div id="notifications" class="muted">加载中…</div>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>仓库快照与待对账掉落</h2>
+      <pre id="depot">加载中…</pre>
+    </section>
+    <section>
+      <h2>最近调度记录</h2>
+      <div id="runs" class="muted">加载中…</div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const acct = () => encodeURIComponent($('account').value.trim() || 'default');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function setStatus(text, cls) { const el = $('status'); el.textContent = text; el.className = 'badge ' + (cls || ''); }
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  const text = await res.text();
+  let data = null; try { data = JSON.parse(text); } catch { data = text; }
+  if (!res.ok) throw new Error(res.status + ' ' + (data?.error || text));
+  return data;
+}
+function fmtTime(ms) { return ms ? new Date(ms).toLocaleString() : '从未同步'; }
+
+async function runAction(sub, label) {
+  setStatus(label + '中…', 'warn');
+  try {
+    await api('/api/accounts/' + acct() + '/' + sub, { method: 'POST' });
+    setStatus(label + '完成', 'ok');
+    refreshAll();
+  } catch (e) {
+    setStatus(label + '失败：' + e.message, 'err');
+  }
+}
+
+async function ackNote(key) {
+  try {
+    await api('/api/accounts/' + acct() + '/notifications/' + encodeURIComponent(key) + '/ack', { method: 'POST' });
+    refreshAll();
+  } catch (e) {
+    setStatus('确认失败：' + e.message, 'err');
+  }
+}
+
+async function refreshAll() {
+  try {
+    const [ov, depot, oper, notes, runs] = await Promise.all([
+      api('/api/overview'),
+      api('/api/accounts/' + acct() + '/depot'),
+      api('/api/accounts/' + acct() + '/operbox'),
+      api('/api/accounts/' + acct() + '/notifications'),
+      api('/api/runs'),
+    ]);
+    $('overview').innerHTML = `
+      <div>版本：<b>${esc(ov.version)}</b> · 账号数：${ov.account_count}</div>
+      <div>MCP：<code>${esc(ov.mcp_url)}</code>（设备：${esc(ov.device_id)}）</div>
+      <div>待确认提醒：<b>${ov.pending_notifications}</b> · 最近运行：${ov.run_count} 次</div>
+    `;
+    $('operbox').innerHTML = oper.synced_at_ms ? `
+      <div>上次同步：${esc(fmtTime(oper.synced_at_ms))}</div>
+      <div>总干员：<b>${oper.all_count}</b> · 已拥有：<b>${oper.owned_count}</b></div>
+      <div>1★ 未满潜：${oper.has_unmaxed_1star ? '<span class="warn">是（公招可关注支援机械）</span>' : '<span class="ok">否</span>'}</div>
+    ` : '<div class="muted">尚未同步 OperBox（点击右上角「同步干员」）</div>';
+    $('depot').textContent = depot.synced_at_ms
+      ? JSON.stringify({ synced_at: fmtTime(depot.synced_at_ms), material_count: depot.material_count, pending_drops: depot.pending_drops, sample_materials: depot.items }, null, 2)
+      : JSON.stringify({ synced_at: null, pending_drops: depot.pending_drops }, null, 2);
+    const items = notes.notifications || [];
+    $('notifications').innerHTML = items.length ? `<table><tr><th>分类</th><th>内容</th><th>操作</th></tr>${
+      items.map(n => `<tr><td>${esc(n.category)}</td><td>${esc(n.message)}</td><td>${n.acked ? '<span class="muted">已确认</span>' : `<button onclick="ackNote('${esc(n.dedupe_key)}')">确认</button>`}</td></tr>`).join('')
+    }</table>` : '<div class="muted">暂无待处理提醒</div>';
+    const rs = runs.runs || [];
+    $('runs').innerHTML = rs.length ? `<table><tr><th>类型</th><th>结果</th><th>Job</th><th>时间</th></tr>${
+      rs.slice(0, 15).map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.outcome)}${r.cancelled_on_stall ? ' (卡死拦截)' : ''}</td><td>${esc(r.job_id || '-')}</td><td>${esc(fmtTime(r.finished_at_ms))}</td></tr>`).join('')
+    }</table>` : '<div class="muted">暂无调度记录</div>';
+    setStatus('已同步 ' + new Date().toLocaleTimeString(), 'ok');
+  } catch (e) {
+    setStatus(e.message, 'err');
+  }
+}
+
+refreshAll();
+const sse = new EventSource('/events');
+for (const kind of ['account.synced', 'run.updated', 'notification.updated', 'resync']) {
+  sse.addEventListener(kind, () => refreshAll());
+}
+sse.addEventListener('connected', () => setStatus('实时推送中', 'ok'));
+sse.onerror = () => setStatus('SSE重连中', 'warn');
+</script>
+</body>
+</html>

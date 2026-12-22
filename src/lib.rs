@@ -9,6 +9,7 @@ pub mod mcp_client;
 pub mod penguin;
 pub mod reserves;
 pub mod rules;
+pub mod server;
 pub mod stall;
 pub mod store;
 pub mod switch;

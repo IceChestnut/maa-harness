@@ -4,6 +4,7 @@ mod evaluate;
 mod farm_report;
 mod next_wake;
 mod replay;
+mod serve_cmd;
 mod tui;
 
 use maa_harness::{
@@ -21,6 +22,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
+  maa-harness serve [--listen ADDR] [--data-dir DIR] [--mcp-url URL] [--mcp-token TOKEN] [--device ID] [--allow-cidr CIDR]... [--token TOKEN]
   maa-harness daily [--url URL] [--device ID] [--token TOKEN] [--no-start] [--max-stall N] [--poll-secs N] [--json]
   maa-harness next-wake [FILE] [--json]
   maa-harness evaluate [FILE] [--days 1..30] [--json]
@@ -47,6 +49,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
+        Some("serve") => return serve_cmd::run(args.skip(1)),
         Some("daily") => return daily::run(args.skip(1)),
         Some("evaluate") => return evaluate::run(args.skip(1)),
         Some("next-wake") => return next_wake::run(args.skip(1)),
