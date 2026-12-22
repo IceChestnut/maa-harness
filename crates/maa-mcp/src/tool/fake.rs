@@ -1,7 +1,7 @@
 //! Deterministic in-memory backend used by tests and early daemon prototypes.
 
-use crate::backend::{Backend, BackendEvent, Capabilities, RunOutcome, RunRequest};
-use crate::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
+use crate::tool::backend::{Backend, BackendEvent, Capabilities, RunOutcome, RunRequest};
+use crate::tool::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::thread;

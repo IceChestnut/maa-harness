@@ -1,13 +1,14 @@
-//! `maa-mcp`: the MCP Streamable HTTP adapter in front of [`maa_tool::Engine`].
+//! `maa-mcp`: the MCP Streamable HTTP daemon and MaaCore runtime engine.
 //!
-//! The crate owns no device or job state of its own. It turns MCP tool calls
-//! into [`maa_tool::Engine`] operations and speaks the MCP Streamable HTTP
-//! transport on `POST /mcp`.
+//! Device/job/event state and the dynamic MaaCore FFI wrapper live in
+//! [`tool`]; the remaining modules expose them over the MCP Streamable HTTP
+//! transport on `POST /mcp` and the `/admin/*` console.
 
 pub mod installer;
 pub mod launcher;
 pub mod protocol;
 pub mod server;
+pub mod tool;
 
 pub use installer::{
     HttpClient, InstallPaths, InstallRecord, UreqClient, install_latest, install_manifest,

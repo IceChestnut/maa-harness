@@ -1,7 +1,7 @@
 //! Stateful job/device engine shared by the future MCP daemon and other clients.
 
-use crate::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
-use crate::model::{
+use crate::tool::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
+use crate::tool::model::{
     DeviceId, DeviceState, DeviceStatus, ErrorInfo, Event, EventPage, JobId, JobState, JobStatus,
     TaskProgress, TaskSpec, TaskState, ToolError,
 };

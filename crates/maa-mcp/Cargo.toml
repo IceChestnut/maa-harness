@@ -13,7 +13,7 @@ name = "maa-mcp"
 path = "src/main.rs"
 
 [dependencies]
-maa-tool = { path = "../maa-tool" }
+libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

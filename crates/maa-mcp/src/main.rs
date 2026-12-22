@@ -1,7 +1,7 @@
 //! `maa-mcp` binary: run the MCP Streamable HTTP daemon on loopback.
 //!
 //! Until the MaaCore native backend exists, the daemon drives `FakeBackend`.
-//! All state and lifecycle rules still go through `maa_tool::Engine`.
+//! All state and lifecycle rules go through `maa_mcp::tool::Engine`.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -9,12 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use maa_mcp::installer::{DEFAULT_CHANNEL, DEFAULT_MANIFEST_BASE, manifest_url, parse_manifest};
+use maa_mcp::tool::{
+    Engine, EngineConfig, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig,
+};
 use maa_mcp::{
     AccessToken, DEFAULT_BIND, HttpClient, InstallPaths, PlayCoverLaunchConfig, Server,
     ServerConfig, UreqClient, install_manifest, serve, verify_installed,
-};
-use maa_tool::{
-    Engine, EngineConfig, FakeBackend, MaaCoreBackend, MaaCoreConfig, MaaCoreDeviceConfig,
 };
 
 struct Options {

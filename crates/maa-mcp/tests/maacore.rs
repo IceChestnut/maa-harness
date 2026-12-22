@@ -6,7 +6,7 @@
 //! with the system C compiler and drive the real `MaaCoreBackend` through
 //! `Engine` — no MaaCore installation is required.
 
-use maa_tool::{
+use maa_mcp::tool::{
     Backend, DeviceId, DeviceState, Engine, JobState, MaaCoreBackend, MaaCoreConfig,
     MaaCoreDeviceConfig, TaskSpec, TaskState,
 };
@@ -214,7 +214,7 @@ fn load_reports_a_missing_library_as_a_backend_error() {
     );
     assert!(matches!(
         MaaCoreBackend::load(config),
-        Err(maa_tool::ToolError::Backend(_))
+        Err(maa_mcp::tool::ToolError::Backend(_))
     ));
 }
 
@@ -223,7 +223,7 @@ fn load_reports_resource_load_failure_as_a_backend_error() {
     let mut bad_resource = config();
     bad_resource.resource_dir = PathBuf::from("/tmp/maa-tool-fail-resource");
     match MaaCoreBackend::load(bad_resource) {
-        Err(maa_tool::ToolError::Backend(message)) => {
+        Err(maa_mcp::tool::ToolError::Backend(message)) => {
             assert!(message.contains("AsstLoadResource"), "{message}")
         }
         Err(other) => panic!("expected Backend error, got {other:?}"),
@@ -240,7 +240,7 @@ fn connect_failure_and_timeout_are_backend_errors() {
     let device = DeviceId::new("emu-1");
     assert!(matches!(
         engine.connect(&device).unwrap_err(),
-        maa_tool::ToolError::Backend(_)
+        maa_mcp::tool::ToolError::Backend(_)
     ));
     assert_eq!(
         engine.device_status(&device).unwrap().state,
@@ -254,7 +254,7 @@ fn connect_failure_and_timeout_are_backend_errors() {
     let engine = Engine::new(Arc::new(backend)).unwrap();
     let error = engine.connect(&device).unwrap_err();
     assert!(
-        matches!(error, maa_tool::ToolError::Backend(message) if message.contains("timed out"))
+        matches!(error, maa_mcp::tool::ToolError::Backend(message) if message.contains("timed out"))
     );
 }
 

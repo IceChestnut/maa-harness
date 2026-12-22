@@ -1,4 +1,4 @@
-use maa_tool::{
+use maa_mcp::tool::{
     Backend, Capabilities, DeviceId, DeviceState, Engine, EngineConfig, FakeBackend, FakeMode,
     JobId, JobState, RunOutcome, RunRequest, TaskSpec, TaskState, ToolError,
 };

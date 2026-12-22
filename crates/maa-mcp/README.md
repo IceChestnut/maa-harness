@@ -2,7 +2,7 @@
 
 MaaCore MCP Streamable HTTP daemon 的适配层，契约见 [P-08 规格](../../docs/specs/maa-mcp.md)。
 
-`maa-mcp` 依赖 [`maa-tool`](../maa-tool/README.md) 的设备状态、独占租约、job 与事件，只负责 MCP 适配：
+`maa-mcp` 内建 [`src/tool`](src/tool/) 作为设备状态、独占租约、job、事件与 `MaaCoreBackend` 的核心引擎层（原独立 `maa-tool` crate 已并入）：
 
 - Streamable HTTP 端点 `POST /mcp`：`initialize`、`tools/list`、`tools/call`、会话与协议版本头
 - MCP 工具：`maa_get_capabilities`、`maa_list_devices`、`maa_get_device_status`、`maa_connect`、`maa_start_game`、`maa_submit_job`、`maa_get_job`、`maa_wait_job`、`maa_get_job_events`、`maa_cancel_job`、`maa_screenshot`

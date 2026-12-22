@@ -532,7 +532,7 @@ pub fn verify_installed(paths: &InstallPaths, deep: bool) -> Result<Verification
         });
     }
     let deep_version = if deep {
-        use maa_tool::{Backend, MaaCoreBackend, MaaCoreConfig};
+        use crate::tool::{Backend, MaaCoreBackend, MaaCoreConfig};
         let mut config = MaaCoreConfig::new(
             library.as_ref().unwrap().clone(),
             version_dir.clone(),

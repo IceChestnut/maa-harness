@@ -6,8 +6,8 @@
 //! are a hand-written subset of `AsstCaller.h` and the related enums from
 //! MaaCore v6.23.4 — see ADR-014.
 
-use crate::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
-use crate::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
+use crate::tool::backend::{Backend, BackendEvent, Capabilities, JobSink, RunOutcome, RunRequest};
+use crate::tool::model::{DeviceId, ErrorInfo, JobId, TaskState, ToolError};
 use libloading::Library;
 use serde_json::Value;
 use std::collections::HashSet;

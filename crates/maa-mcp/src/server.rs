@@ -1,9 +1,9 @@
-//! MCP Streamable HTTP adapter on top of the `maa-tool` engine.
+//! MCP Streamable HTTP adapter on top of the `tool` engine.
 //!
 //! This module deliberately uses only the standard library for HTTP: the
 //! daemon listens on loopback, serves one JSON-RPC message per `POST /mcp`,
 //! and has no need for a web framework. State (devices, jobs, leases, events)
-//! lives in [`maa_tool::Engine`]; this file is only the MCP-facing adapter.
+//! lives in [`crate::tool::Engine`]; this file is only the MCP-facing adapter.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use maa_tool::{
+use crate::tool::{
     DeviceId, DeviceState, Engine, JobId, JobState, MAX_EVENTS_PER_PAGE, TaskSpec, ToolError,
 };
 use serde::Serialize;

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = ["crates/maa-tool", "crates/maa-mcp"]
+members = ["crates/maa-mcp"]
 resolver = "3"
 
 [dependencies]

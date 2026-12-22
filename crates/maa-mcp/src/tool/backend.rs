@@ -1,6 +1,6 @@
 //! Backend seam: implemented by the native MaaCore adapter and by tests.
 
-use crate::model::{DeviceId, ErrorInfo, JobId, TaskSpec, TaskState, ToolError};
+use crate::tool::model::{DeviceId, ErrorInfo, JobId, TaskSpec, TaskState, ToolError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
