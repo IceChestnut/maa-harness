@@ -6,13 +6,50 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-#[derive(Clone, Debug, Deserialize)]
+pub const DEFAULT_MATRIX_URL: &str = "https://penguin-stats.io/PenguinStats/api/v2/result/matrix";
+
+/// Fetch and validate a Penguin Statistics `/result/matrix` snapshot.
+/// Honors standard proxy env vars (`HTTPS_PROXY` etc.).
+pub fn fetch_matrix(url: &str) -> crate::Result<MatrixSnapshot> {
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .proxy(ureq::Proxy::try_from_env())
+        .build();
+    let agent: ureq::Agent = config.into();
+    let mut resp = agent.get(url).call()?;
+    let bytes = resp.body_mut().read_to_vec()?;
+    let snapshot: MatrixSnapshot = serde_json::from_slice(&bytes)?;
+    Ok(snapshot)
+}
+
+/// Built-in AP costs for common permanent stages used when ranking cached
+/// Penguin Statistics snapshots.
+pub fn default_ap_costs() -> BTreeMap<String, u32> {
+    [
+        ("main_01-07", 6),
+        ("main_02-04", 12),
+        ("main_04-06", 21),
+        ("main_06-05", 18),
+        ("main_07-15", 18),
+        ("main_08-08", 18),
+        ("main_09-04", 18),
+        ("main_10-06", 18),
+        ("main_11-15", 18),
+        ("main_12-12", 18),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatrixSnapshot {
     pub matrix: Vec<MatrixEntry>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatrixEntry {
     #[serde(rename = "stageId")]
     pub stage_id: String,

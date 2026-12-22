@@ -250,3 +250,117 @@ fn server_syncs_persists_tracks_pending_drops_and_streams_sse() {
     // State persisted on disk in harness_state.json.
     assert!(dir.path().join("harness_state.json").exists());
 }
+
+fn http_call_json(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    payload: &Value,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let body = payload.to_string();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap();
+    let status = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    (status, resp_body.to_owned())
+}
+
+#[test]
+fn farm_plan_and_penguin_rank_use_cached_matrix_and_pending_drops() {
+    let mcp_url = spawn_mock_mcp();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = ServerConfig {
+        data_dir: dir.path().to_path_buf(),
+        mcp_url,
+        device_id: "playcover".into(),
+        ..Default::default()
+    };
+    let server = HarnessServer::open(cfg).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let _ = serve(listener, server);
+    });
+
+    // Without penguin cache, farm plan still works and returns null synced timestamp.
+    let (status, body) = http_call(addr, "GET", "/api/accounts/default/plans/farm", None);
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert!(plan["penguin_synced_at_ms"].is_null());
+    assert_eq!(plan["top_rock_stages"].as_array().unwrap().len(), 0);
+    assert_eq!(plan["rock_stock_30012"], 0);
+
+    // Sync depot + run daily so pending_drops adds 3x 30012.
+    let (status, _) = http_call(addr, "POST", "/api/accounts/default/sync/depot", None);
+    assert_eq!(status, 200);
+    let (status, _) = http_call(addr, "POST", "/api/accounts/default/runs/daily", None);
+    assert_eq!(status, 200);
+
+    // Seed cached penguin_matrix.json with two stages for 30012 (1-7 is much better than 2-4).
+    let cache = json!({
+        "synced_at_ms": 1_700_000_000_000u64,
+        "matrix": [
+            {"stageId": "main_02-04", "itemId": "30012", "quantity": 500, "times": 1000},
+            {"stageId": "main_01-07", "itemId": "30012", "quantity": 1245, "times": 1000},
+            {"stageId": "main_04-06", "itemId": "30012", "quantity": 200, "times": 200}
+        ]
+    });
+    std::fs::write(
+        dir.path().join("penguin_matrix.json"),
+        serde_json::to_vec(&cache).unwrap(),
+    )
+    .unwrap();
+
+    // Check /api/penguin/rank filters by min_samples and sorts by sanity_per_item.
+    let (status, body) = http_call(
+        addr,
+        "GET",
+        "/api/penguin/rank?item=30012&min_samples=500",
+        None,
+    );
+    assert_eq!(status, 200);
+    let rank: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(rank["synced_at_ms"], 1_700_000_000_000u64);
+    let stages = rank["stages"].as_array().unwrap();
+    assert_eq!(stages.len(), 2);
+    assert_eq!(stages[0]["stage_id"], "main_01-07");
+    assert_eq!(stages[1]["stage_id"], "main_02-04");
+
+    // Check farm plan picks up pending_drops rock stock and cached stages.
+    let (status, body) = http_call(addr, "GET", "/api/accounts/default/plans/farm", None);
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan["rock_stock_30012"], 3);
+    assert_eq!(plan["penguin_synced_at_ms"], 1_700_000_000_000u64);
+    assert_eq!(plan["top_rock_stages"][0]["stage_id"], "main_01-07");
+
+    // Event stage in playbook takes precedence.
+    let (_, pb_body) = http_call(addr, "GET", "/api/accounts/default/playbook", None);
+    let pb_val: Value = serde_json::from_str(&pb_body).unwrap();
+    let mut pb = pb_val["playbook"].clone();
+    pb["farming"]["event_stage"] = json!("HS-9");
+    let (status, _) = http_call_json(addr, "PUT", "/api/accounts/default/playbook", &pb);
+    assert_eq!(status, 200);
+    let (status, body) = http_call(addr, "GET", "/api/accounts/default/plans/farm", None);
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan["recommended_stage"], "HS-9");
+    assert_eq!(plan["reason"], "event_stage");
+}

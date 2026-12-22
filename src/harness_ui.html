@@ -92,6 +92,16 @@
     </section>
   </div>
 
+  <section>
+    <h2>
+      <span>选关建议与企鹅物流缓存</span>
+      <span class="row">
+        <button onclick="syncPenguin()">更新掉率缓存</button>
+      </span>
+    </h2>
+    <div id="farmPlan" class="muted">加载中…</div>
+  </section>
+
   <div class="grid">
     <section>
       <h2>
@@ -325,17 +335,33 @@ async function resetPlaybook() {
   } catch (e) { $('pbMsg').textContent = '恢复失败：' + e.message; }
 }
 
+async function syncPenguin() {
+  setStatus('拉取企鹅物流掉率中…', 'warn');
+  try {
+    const r = await api('/api/penguin/sync', { method: 'POST' });
+    setStatus(`企鹅物流已缓存 ${r.entry_count} 条`, 'ok');
+    refreshAll();
+  } catch (e) { setStatus('拉取失败：' + e.message, 'err'); }
+}
+
 async function refreshAll() {
   try {
-    const [ov, depot, oper, notes, runs] = await Promise.all([
+    const [ov, depot, oper, notes, runs, farm] = await Promise.all([
       api('/api/overview'),
       api('/api/accounts/' + acct() + '/depot'),
       api('/api/accounts/' + acct() + '/operbox'),
       api('/api/accounts/' + acct() + '/notifications'),
       api('/api/runs'),
+      api('/api/accounts/' + acct() + '/plans/farm'),
       loadPlaybook(),
       loadConfig(),
     ]);
+    const rockStages = (farm.top_rock_stages || []).map(s => `<span class="pill">${esc(s.stage_id)} · ${s.sanity_per_item.toFixed(2)} 理智/个</span>`).join('');
+    $('farmPlan').innerHTML = `
+      <div>推荐关卡：<b class="ok">${esc(farm.recommended_stage || '-')}</b>（依据：${esc(farm.reason)}） · 固源岩库存：<b>${farm.rock_stock_30012}</b> · 未精二20级六星：<b>${farm.unbuilt_6star_count}</b></div>
+      <div style="margin-top:6px">企鹅物流缓存：${farm.penguin_synced_at_ms ? esc(fmtTime(farm.penguin_synced_at_ms)) : '<span class="warn">未缓存（点击右上角「更新掉率缓存」）</span>'}</div>
+      ${rockStages ? `<div style="margin-top:6px">固源岩效率排行：${rockStages}</div>` : ''}
+    `;
     $('overview').innerHTML = `
       <div>版本：<b>${esc(ov.version)}</b> · 账号数：${ov.account_count}</div>
       <div>MCP：<code>${esc(ov.mcp_url)}</code>（${esc(ov.device_id)}）</div>
@@ -357,7 +383,7 @@ async function refreshAll() {
 
 refreshAll();
 const sse = new EventSource('/events');
-for (const kind of ['account.synced', 'run.updated', 'notification.updated', 'playbook.updated', 'resync']) {
+for (const kind of ['account.synced', 'run.updated', 'notification.updated', 'playbook.updated', 'penguin.synced', 'resync']) {
   sse.addEventListener(kind, () => refreshAll());
 }
 sse.addEventListener('connected', () => setStatus('实时推送中', 'ok'));

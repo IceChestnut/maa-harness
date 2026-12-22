@@ -11,6 +11,9 @@ use crate::{
     chat::{ChatMessage, LlmConfig, run_chat},
     clock::{Clock, SystemClock},
     mcp_client::{DEFAULT_MCP_URL, DailyOptions, McpClient, run_guarded_daily_with_tasks},
+    penguin::{
+        DEFAULT_MATRIX_URL, MatrixSnapshot, default_ap_costs, fetch_matrix, rank_stages_for_item,
+    },
     playbook::Playbook,
     store::atomic_write,
 };
@@ -274,6 +277,27 @@ impl HarnessServer {
                 json_resp(200, json!({ "llm": store.llm.redacted() }))
             }
             ("PUT", "/api/config") => self.save_config(body),
+            ("POST", "/api/penguin/sync") => match self.sync_penguin() {
+                Ok(val) => json_resp(200, val),
+                Err(err) => json_resp(502, json!({"error": err.to_string()})),
+            },
+            ("GET", "/api/penguin/rank") => {
+                let query = path.split_once('?').map_or("", |(_, q)| q);
+                let item_id = query_param(query, "item_id").unwrap_or("30012");
+                let min_samples = query_param(query, "min_samples")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(500);
+                let (synced_at_ms, ranked) = self.rank_penguin(item_id, min_samples);
+                json_resp(
+                    200,
+                    json!({
+                        "item_id": item_id,
+                        "min_samples": min_samples,
+                        "synced_at_ms": synced_at_ms,
+                        "stages": ranked,
+                    }),
+                )
+            }
             _ => {
                 if let Some(rest) = route.strip_prefix("/api/accounts/")
                     && let Some((account_id, sub)) = rest.split_once('/')
@@ -416,6 +440,7 @@ impl HarnessServer {
             }
             ("PUT", "playbook") => self.save_playbook(account_id, body),
             ("DELETE", "playbook") => self.reset_playbook(account_id),
+            ("GET", "plans/farm") => json_resp(200, self.farm_plan(account_id)),
             ("POST", "sync/depot") => match self.sync_depot(account_id) {
                 Ok(val) => json_resp(200, val),
                 Err(err) => json_resp(502, json!({"error": err.to_string()})),
@@ -504,6 +529,102 @@ impl HarnessServer {
             json!({"account_id": account_id, "dedupe_key": key, "acked": true}),
         );
         json_resp(200, json!({"ok": true, "dedupe_key": key, "acked": true}))
+    }
+
+    fn sync_penguin(&self) -> Result<Value> {
+        let snapshot = fetch_matrix(DEFAULT_MATRIX_URL)?;
+        let synced_at_ms = SystemClock.now_ms();
+        let entry_count = snapshot.matrix.len();
+        let cached = json!({
+            "synced_at_ms": synced_at_ms,
+            "matrix": snapshot.matrix,
+        });
+        let path = self.inner.config.data_dir.join("penguin_matrix.json");
+        atomic_write(&path, &serde_json::to_vec(&cached)?)?;
+        let payload = json!({
+            "synced_at_ms": synced_at_ms,
+            "entry_count": entry_count,
+        });
+        self.publish_event("penguin.synced", payload.clone());
+        Ok(payload)
+    }
+
+    fn load_penguin_cache(&self) -> Option<(u64, MatrixSnapshot)> {
+        let path = self.inner.config.data_dir.join("penguin_matrix.json");
+        let bytes = fs::read(path).ok()?;
+        let val: Value = serde_json::from_slice(&bytes).ok()?;
+        let synced_at_ms = val.get("synced_at_ms").and_then(Value::as_u64).unwrap_or(0);
+        let matrix = val.get("matrix")?.clone();
+        let snapshot: MatrixSnapshot = serde_json::from_value(json!({ "matrix": matrix })).ok()?;
+        Some((synced_at_ms, snapshot))
+    }
+
+    fn rank_penguin(
+        &self,
+        item_id: &str,
+        min_samples: u64,
+    ) -> (Option<u64>, Vec<crate::penguin::StageEfficiency>) {
+        let Some((synced_at_ms, snapshot)) = self.load_penguin_cache() else {
+            return (None, Vec::new());
+        };
+        let ranked = rank_stages_for_item(&snapshot, item_id, &default_ap_costs(), min_samples);
+        (Some(synced_at_ms), ranked)
+    }
+
+    pub(crate) fn farm_plan(&self, account_id: &str) -> Value {
+        let (playbook, effective_stock, unbuilt_6star, has_unmaxed_1star) = {
+            let store = self.inner.store.lock().unwrap();
+            let acct = store.accounts.get(account_id);
+            let pb = acct
+                .and_then(|a| a.playbook.clone())
+                .unwrap_or_else(Playbook::default_template);
+            let mut stock = acct
+                .and_then(|a| a.depot.as_ref())
+                .map(|d| d.material_items())
+                .unwrap_or_default();
+            if let Some(a) = acct {
+                for (k, v) in &a.pending_drops {
+                    *stock.entry(k.clone()).or_insert(0) += v;
+                }
+            }
+            let unbuilt_6 = acct
+                .and_then(|a| a.operbox.as_ref())
+                .map(|b| {
+                    b.own_opers
+                        .iter()
+                        .filter(|o| o.rarity == 6 && (o.elite, o.level) < (2, 20))
+                        .count()
+                })
+                .unwrap_or(0);
+            let unmaxed_1 = acct
+                .and_then(|a| a.operbox.as_ref())
+                .map(OperBoxSnapshot::has_unmaxed_1star);
+            (pb, stock, unbuilt_6, unmaxed_1)
+        };
+        let (penguin_synced_at_ms, top_rock_stages) = self.rank_penguin("30012", 500);
+        let (recommended_stage, reason) = if let Some(ev) = playbook
+            .farming
+            .event_stage
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            (Some(ev.trim().to_owned()), "event_stage")
+        } else if unbuilt_6star > 0 && playbook.farming.prefer_chips_off_event {
+            (playbook.effective_stage(None), "unbuilt_6star_check_chips")
+        } else {
+            (playbook.effective_stage(None), "playbook_default")
+        };
+        json!({
+            "account_id": account_id,
+            "recommended_stage": recommended_stage,
+            "reason": reason,
+            "unbuilt_6star_count": unbuilt_6star,
+            "has_unmaxed_1star": has_unmaxed_1star,
+            "effective_material_count": effective_stock.len(),
+            "rock_stock_30012": effective_stock.get("30012").copied().unwrap_or(0),
+            "penguin_synced_at_ms": penguin_synced_at_ms,
+            "top_rock_stages": top_rock_stages.into_iter().take(5).collect::<Vec<_>>(),
+        })
     }
 
     pub(crate) fn status_summary(&self, account_id: &str) -> Value {
@@ -869,6 +990,13 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key && !v.is_empty()).then_some(v)
+    })
 }
 
 fn origin_allowed(headers: &[(String, String)]) -> bool {

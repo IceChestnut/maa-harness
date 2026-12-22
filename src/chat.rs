@@ -93,6 +93,14 @@ fn tool_defs() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "get_farm_plan",
+                "description": "根据真实仓库库存（含待对账增量）、干员 Box、Playbook 和企鹅物流缓存计算当前选关建议。",
+                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "get_playbook",
                 "description": "获取当前账号生效的 Playbook 配置 JSON 和下次日常预览步骤。",
                 "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
@@ -256,6 +264,7 @@ fn execute_tool(
 ) -> (bool, Value) {
     match name {
         "get_status" => (true, server.status_summary(account_id)),
+        "get_farm_plan" => (true, server.farm_plan(account_id)),
         "get_playbook" => (true, server.playbook_summary(account_id)),
         "update_playbook" => {
             let Some(pb_val) = args.get("playbook") else {
