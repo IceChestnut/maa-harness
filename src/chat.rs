@@ -101,6 +101,14 @@ fn tool_defs() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "get_training_plan",
+                "description": "获取账号培养计划列表（含材料是否充足、缺口及可直接培养的干员）。",
+                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "get_playbook",
                 "description": "获取当前账号生效的 Playbook 配置 JSON 和下次日常预览步骤。",
                 "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
@@ -265,6 +273,7 @@ fn execute_tool(
     match name {
         "get_status" => (true, server.status_summary(account_id)),
         "get_farm_plan" => (true, server.farm_plan(account_id)),
+        "get_training_plan" => (true, server.training_plan(account_id)),
         "get_playbook" => (true, server.playbook_summary(account_id)),
         "update_playbook" => {
             let Some(pb_val) = args.get("playbook") else {

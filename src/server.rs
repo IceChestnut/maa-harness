@@ -10,6 +10,7 @@ use crate::{
     callbacks::{DepotSnapshot, OperBoxSnapshot, parse_depot_events, parse_operbox_events},
     chat::{ChatMessage, LlmConfig, run_chat},
     clock::{Clock, SystemClock},
+    gamedata::{GameDataCache, fetch_gamedata, promotion_requirements},
     mcp_client::{DEFAULT_MCP_URL, DailyOptions, McpClient, run_guarded_daily_with_tasks},
     penguin::{
         DEFAULT_MATRIX_URL, MatrixSnapshot, default_ap_costs, fetch_matrix, rank_stages_for_item,
@@ -81,6 +82,37 @@ pub struct RunRecord {
     pub stagedrops_totals: BTreeMap<String, u32>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrainingMaterialReq {
+    pub item_id: String,
+    pub required: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrainingTarget {
+    pub name: String,
+    #[serde(default = "default_target_elite")]
+    pub target_elite: u8,
+    #[serde(default = "default_target_level")]
+    pub target_level: u8,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub stages: Vec<String>,
+    #[serde(default)]
+    pub materials: Vec<TrainingMaterialReq>,
+}
+
+fn default_target_elite() -> u8 {
+    2
+}
+
+fn default_target_level() -> u8 {
+    1
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AccountState {
     pub account_id: String,
@@ -92,6 +124,8 @@ pub struct AccountState {
     pub operbox_synced_at_ms: Option<u64>,
     #[serde(default)]
     pub playbook: Option<Playbook>,
+    #[serde(default)]
+    pub training_targets: Vec<TrainingTarget>,
     #[serde(default)]
     pub notifications: Vec<NotificationItem>,
 }
@@ -281,6 +315,21 @@ impl HarnessServer {
                 Ok(val) => json_resp(200, val),
                 Err(err) => json_resp(502, json!({"error": err.to_string()})),
             },
+            ("POST", "/api/gamedata/sync") => match self.sync_gamedata() {
+                Ok(val) => json_resp(200, val),
+                Err(err) => json_resp(502, json!({"error": err.to_string()})),
+            },
+            ("GET", "/api/gamedata/status") => {
+                let cache = self.load_gamedata_cache();
+                json_resp(
+                    200,
+                    json!({
+                        "synced_at_ms": cache.as_ref().map(|c| c.synced_at_ms),
+                        "operator_count": cache.as_ref().map_or(0, |c| c.operators.len()),
+                        "item_name_count": cache.as_ref().map_or(0, |c| c.item_names.len()),
+                    }),
+                )
+            }
             ("GET", "/api/penguin/rank") => {
                 let query = path.split_once('?').map_or("", |(_, q)| q);
                 let item_id = query_param(query, "item_id").unwrap_or("30012");
@@ -441,6 +490,9 @@ impl HarnessServer {
             ("PUT", "playbook") => self.save_playbook(account_id, body),
             ("DELETE", "playbook") => self.reset_playbook(account_id),
             ("GET", "plans/farm") => json_resp(200, self.farm_plan(account_id)),
+            ("GET", "plans/training") => json_resp(200, self.training_plan(account_id)),
+            ("PUT", "plans/training") => self.save_training_targets(account_id, body),
+            ("DELETE", "plans/training") => self.reset_training_targets(account_id),
             ("POST", "sync/depot") => match self.sync_depot(account_id) {
                 Ok(val) => json_resp(200, val),
                 Err(err) => json_resp(502, json!({"error": err.to_string()})),
@@ -625,6 +677,281 @@ impl HarnessServer {
             "penguin_synced_at_ms": penguin_synced_at_ms,
             "top_rock_stages": top_rock_stages.into_iter().take(5).collect::<Vec<_>>(),
         })
+    }
+
+    fn sync_gamedata(&self) -> Result<Value> {
+        let synced_at_ms = SystemClock.now_ms();
+        let cache = fetch_gamedata(synced_at_ms)?;
+        let operator_count = cache.operators.len();
+        let item_name_count = cache.item_names.len();
+        let path = self.inner.config.data_dir.join("evolve_recipes.json");
+        atomic_write(&path, &serde_json::to_vec(&cache)?)?;
+        let payload = json!({
+            "synced_at_ms": synced_at_ms,
+            "operator_count": operator_count,
+            "item_name_count": item_name_count,
+        });
+        self.publish_event("gamedata.synced", payload.clone());
+        Ok(payload)
+    }
+
+    fn load_gamedata_cache(&self) -> Option<GameDataCache> {
+        let path = self.inner.config.data_dir.join("evolve_recipes.json");
+        let bytes = fs::read(path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub(crate) fn training_plan(&self, account_id: &str) -> Value {
+        let gamedata = self.load_gamedata_cache();
+        let (custom_targets, operbox, effective_stock, depot_synced) = {
+            let store = self.inner.store.lock().unwrap();
+            let acct = store.accounts.get(account_id);
+            let targets = acct.map(|a| a.training_targets.clone()).unwrap_or_default();
+            let operbox = acct.and_then(|a| a.operbox.clone());
+            let mut stock = acct
+                .and_then(|a| a.depot.as_ref())
+                .map(|d| d.items.clone())
+                .unwrap_or_default();
+            if let Some(a) = acct {
+                for (k, v) in &a.pending_drops {
+                    *stock.entry(k.clone()).or_insert(0) += v;
+                }
+            }
+            let depot_synced = acct.and_then(|a| a.depot_synced_at_ms).is_some();
+            (targets, operbox, stock, depot_synced)
+        };
+
+        let mode = if custom_targets.is_empty() {
+            "box_candidates"
+        } else {
+            "custom"
+        };
+
+        let targets: Vec<TrainingTarget> = if !custom_targets.is_empty() {
+            custom_targets
+        } else if let Some(box_snap) = &operbox {
+            let mut candidates: Vec<_> = box_snap
+                .own_opers
+                .iter()
+                .filter(|o| o.rarity == 6 && (o.elite, o.level) < (2, 1))
+                .collect();
+            candidates.sort_by(|a, b| {
+                (b.elite, b.level)
+                    .cmp(&(a.elite, a.level))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            candidates
+                .into_iter()
+                .take(30)
+                .map(|o| TrainingTarget {
+                    name: o.name.clone(),
+                    target_elite: 2,
+                    target_level: 1,
+                    source: "box_candidate".into(),
+                    reason: "未精二 6★ 干员".into(),
+                    stages: Vec::new(),
+                    materials: Vec::new(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut ready_count = 0usize;
+        let mut need_level_count = 0usize;
+        let mut missing_count = 0usize;
+        let mut achieved_count = 0usize;
+        let mut unowned_count = 0usize;
+        let mut unknown_recipe_count = 0usize;
+        let mut item_names_out: BTreeMap<String, String> = BTreeMap::new();
+        let mut items = Vec::with_capacity(targets.len());
+
+        for target in targets {
+            let owned = operbox.as_ref().and_then(|b| {
+                b.own_opers
+                    .iter()
+                    .filter(|o| o.name == target.name)
+                    .max_by_key(|o| (o.elite, o.level))
+            });
+            let rarity = owned.map(|o| o.rarity).or_else(|| {
+                operbox.as_ref().and_then(|b| {
+                    b.all_opers
+                        .iter()
+                        .find(|o| o.name == target.name)
+                        .map(|o| o.rarity)
+                })
+            });
+            let achieved = owned
+                .is_some_and(|o| (o.elite, o.level) >= (target.target_elite, target.target_level));
+
+            // Use explicitly supplied materials if present; otherwise resolve
+            // the exact official recipe from cached ArknightsGameData.
+            let mut prereq_elite: Option<u8> = None;
+            let mut prereq_level: Option<u8> = None;
+            let mut recipe_source = if !target.materials.is_empty() {
+                "custom"
+            } else {
+                "missing"
+            };
+            let resolved_materials: Vec<TrainingMaterialReq> = if !target.materials.is_empty() {
+                target.materials.clone()
+            } else if let (Some(op), Some(gd)) = (owned, gamedata.as_ref())
+                && !achieved
+                && target.target_elite > op.elite
+                && let Some(rec) = gd.find_operator(Some(op.id.as_str()), &op.name)
+                && let Some((pe, pl, reqs)) =
+                    promotion_requirements(rec, op.elite, target.target_elite)
+            {
+                prereq_elite = Some(pe);
+                prereq_level = Some(pl);
+                recipe_source = "gamedata";
+                reqs.into_iter()
+                    .map(|r| TrainingMaterialReq {
+                        item_id: r.item_id,
+                        required: r.required,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            let prereq_level_met = match (owned, prereq_elite, prereq_level) {
+                (Some(op), Some(pe), Some(pl)) => (op.elite, op.level) >= (pe, pl),
+                _ => true,
+            };
+
+            let mut all_enough = depot_synced && !resolved_materials.is_empty();
+            let materials: Vec<Value> = resolved_materials
+                .iter()
+                .map(|req| {
+                    if let Some(gd) = &gamedata
+                        && let Some(name) = gd.item_names.get(&req.item_id)
+                    {
+                        item_names_out.insert(req.item_id.clone(), name.clone());
+                    }
+                    let have = effective_stock.get(&req.item_id).copied().unwrap_or(0);
+                    let shortage = req.required.saturating_sub(have);
+                    let enough = depot_synced && have >= req.required;
+                    if !enough {
+                        all_enough = false;
+                    }
+                    json!({
+                        "item_id": req.item_id,
+                        "required": req.required,
+                        "have": have,
+                        "shortage": shortage,
+                        "enough": enough,
+                    })
+                })
+                .collect();
+
+            let status = if owned.is_none() {
+                unowned_count += 1;
+                "unowned"
+            } else if achieved {
+                achieved_count += 1;
+                "achieved"
+            } else if resolved_materials.is_empty() || !depot_synced {
+                unknown_recipe_count += 1;
+                "recipe_unknown"
+            } else if all_enough && prereq_level_met {
+                ready_count += 1;
+                "ready"
+            } else if all_enough {
+                need_level_count += 1;
+                "materials_ready_need_level"
+            } else {
+                missing_count += 1;
+                "missing_materials"
+            };
+
+            items.push(json!({
+                "name": target.name,
+                "rarity": rarity,
+                "owned": owned.is_some(),
+                "current_elite": owned.map(|o| o.elite),
+                "current_level": owned.map(|o| o.level),
+                "target_elite": target.target_elite,
+                "target_level": target.target_level,
+                "prereq_elite": prereq_elite,
+                "prereq_level": prereq_level,
+                "prereq_level_met": prereq_level_met,
+                "recipe_source": recipe_source,
+                "source": if target.source.is_empty() { "manual" } else { target.source.as_str() },
+                "reason": target.reason,
+                "stages": target.stages,
+                "status": status,
+                "ready": status == "ready",
+                "materials": materials,
+            }));
+        }
+
+        items.sort_by_key(|item| match item["status"].as_str().unwrap_or("") {
+            "ready" => 0u8,
+            "materials_ready_need_level" => 1,
+            "missing_materials" => 2,
+            "recipe_unknown" => 3,
+            "unowned" => 4,
+            "achieved" => 5,
+            _ => 6,
+        });
+
+        json!({
+            "account_id": account_id,
+            "mode": mode,
+            "depot_synced": depot_synced,
+            "gamedata_synced_at_ms": gamedata.as_ref().map(|g| g.synced_at_ms),
+            "item_names": item_names_out,
+            "summary": {
+                "total": items.len(),
+                "ready_count": ready_count,
+                "need_level_count": need_level_count,
+                "missing_count": missing_count,
+                "achieved_count": achieved_count,
+                "unowned_count": unowned_count,
+                "unknown_recipe_count": unknown_recipe_count,
+            },
+            "targets": items,
+        })
+    }
+
+    fn save_training_targets(&self, account_id: &str, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        let Ok(targets) = serde_json::from_slice::<Vec<TrainingTarget>>(body) else {
+            return json_resp(400, json!({"error": "培养目标必须是有效的 JSON 数组"}));
+        };
+        if targets.len() > 200 {
+            return json_resp(400, json!({"error": "培养目标数量不能超过 200"}));
+        }
+        for t in &targets {
+            if t.name.trim().is_empty() || t.target_elite > 2 || t.target_level > 90 {
+                return json_resp(400, json!({"error": format!("无效培养目标：{}", t.name)}));
+            }
+        }
+        let mut store = self.inner.store.lock().unwrap();
+        let acct = store
+            .accounts
+            .entry(account_id.to_owned())
+            .or_insert_with(|| AccountState::new(account_id));
+        acct.training_targets = targets;
+        if let Err(err) = self.save_locked(&store) {
+            return json_resp(500, json!({"error": err.to_string()}));
+        }
+        drop(store);
+        self.publish_event("training.updated", json!({"account_id": account_id}));
+        json_resp(200, self.training_plan(account_id))
+    }
+
+    fn reset_training_targets(&self, account_id: &str) -> (u16, &'static str, Vec<u8>) {
+        let mut store = self.inner.store.lock().unwrap();
+        if let Some(acct) = store.accounts.get_mut(account_id) {
+            acct.training_targets.clear();
+            if let Err(err) = self.save_locked(&store) {
+                return json_resp(500, json!({"error": err.to_string()}));
+            }
+        }
+        drop(store);
+        self.publish_event("training.updated", json!({"account_id": account_id}));
+        json_resp(200, self.training_plan(account_id))
     }
 
     pub(crate) fn status_summary(&self, account_id: &str) -> Value {

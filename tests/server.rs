@@ -364,3 +364,106 @@ fn farm_plan_and_penguin_rank_use_cached_matrix_and_pending_drops() {
     assert_eq!(plan["recommended_stage"], "HS-9");
     assert_eq!(plan["reason"], "event_stage");
 }
+
+#[test]
+fn training_plan_checks_materials_pending_drops_and_ui_filters() {
+    let mcp_url = spawn_mock_mcp();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = ServerConfig {
+        data_dir: dir.path().to_path_buf(),
+        mcp_url,
+        device_id: "playcover".into(),
+        ..Default::default()
+    };
+    let server = HarnessServer::open(cfg).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let _ = serve(listener, server);
+    });
+
+    // Verify UI has clickable rarity pills, no dropdown, official 2★/3★ colors, and training section.
+    let (status, ui) = http_call(addr, "GET", "/", None);
+    assert_eq!(status, 200);
+    assert!(!ui.contains("id=\"opRarity\""));
+    assert!(ui.contains(".r3 { color:#4ea1ff; }"));
+    assert!(ui.contains(".r2 { color:#2ecc71; }"));
+    assert!(ui.contains("培养计划"));
+
+    // Sync depot (30011=10), operbox (Lancet-2 owned E0 Lv30), and run daily (pending_drops 30012=+3).
+    assert_eq!(
+        http_call(addr, "POST", "/api/accounts/default/sync/depot", None).0,
+        200
+    );
+    assert_eq!(
+        http_call(addr, "POST", "/api/accounts/default/sync/operbox", None).0,
+        200
+    );
+    assert_eq!(
+        http_call(addr, "POST", "/api/accounts/default/runs/daily", None).0,
+        200
+    );
+
+    // Save custom training targets covering ready (uses pending_drops), missing_materials, and unowned.
+    let targets = json!([
+        {
+            "name": "Lancet-2",
+            "target_elite": 1,
+            "target_level": 1,
+            "source": "copilot",
+            "materials": [
+                {"item_id": "30011", "required": 10},
+                {"item_id": "30012", "required": 3}
+            ]
+        },
+        {
+            "name": "不存在干员",
+            "target_elite": 2,
+            "target_level": 1,
+            "source": "manual",
+            "materials": []
+        }
+    ]);
+    let (status, body) = http_call_json(
+        addr,
+        "PUT",
+        "/api/accounts/default/plans/training",
+        &targets,
+    );
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan["mode"], "custom");
+    assert_eq!(plan["summary"]["ready_count"], 1);
+    assert_eq!(plan["summary"]["unowned_count"], 1);
+    assert_eq!(plan["targets"][0]["name"], "Lancet-2");
+    assert_eq!(plan["targets"][0]["status"], "ready");
+    assert_eq!(plan["targets"][0]["ready"], true);
+    assert_eq!(plan["targets"][0]["materials"][1]["have"], 3);
+
+    // Increase requirement to verify missing_materials shortage.
+    let targets_short = json!([
+        {
+            "name": "Lancet-2",
+            "target_elite": 1,
+            "target_level": 1,
+            "materials": [{"item_id": "30012", "required": 5}]
+        }
+    ]);
+    let (status, body) = http_call_json(
+        addr,
+        "PUT",
+        "/api/accounts/default/plans/training",
+        &targets_short,
+    );
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan["summary"]["missing_count"], 1);
+    assert_eq!(plan["targets"][0]["status"], "missing_materials");
+    assert_eq!(plan["targets"][0]["materials"][0]["shortage"], 2);
+
+    // Resetting reverts to box_candidates mode.
+    let (status, body) = http_call(addr, "DELETE", "/api/accounts/default/plans/training", None);
+    assert_eq!(status, 200);
+    let plan: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan["mode"], "box_candidates");
+}

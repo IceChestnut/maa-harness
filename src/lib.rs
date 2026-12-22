@@ -4,6 +4,7 @@ pub mod callbacks;
 pub mod chat;
 pub mod clock;
 pub mod copilot;
+pub mod gamedata;
 pub mod llm;
 pub mod matching;
 pub mod mcp_client;

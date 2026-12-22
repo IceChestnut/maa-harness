@@ -37,7 +37,15 @@
   .msg.user { background:#1d3557; justify-self:end; max-width:85%; }
   .msg.assistant { background:#191d26; border:1px solid var(--border); justify-self:start; max-width:92%; }
   .tool-tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; background:#232834; margin:0 4px 4px 0; }
-  .r6 { color:#ff9f43; font-weight:600; } .r5 { color:#feca57; } .r4 { color:#a29bfe; }
+  .r6 { color:#ff9f43; font-weight:600; } .r5 { color:#feca57; } .r4 { color:#a29bfe; } .r3 { color:#4ea1ff; } .r2 { color:#2ecc71; } .r1 { color:#cbd5e1; }
+  .filter-pill { cursor:pointer; background:#1a1f29; border:1px solid var(--border); transition:border-color .15s, background .15s; }
+  .filter-pill:hover { border-color:var(--accent); }
+  .filter-pill.active { background:#1d3557; border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  tr.train-ready { background:rgba(46, 204, 113, 0.14); }
+  tr.train-need-level { background:rgba(78, 161, 255, 0.10); }
+  .mat-chip { display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px; margin:1px 4px 1px 0; background:#1b202b; border:1px solid var(--border); font-variant-numeric:tabular-nums; }
+  .mat-chip.ok { border-color:rgba(46,204,113,0.45); color:#55efc4; }
+  .mat-chip.short { border-color:rgba(243,156,18,0.45); color:#feca57; }
   details > summary { cursor:pointer; color:var(--muted); font-size:13px; }
 </style>
 </head>
@@ -106,18 +114,7 @@
     <section>
       <h2>
         <span>干员 Box</span>
-        <span class="row">
-          <select id="opRarity" onchange="renderOperbox()">
-            <option value="all">全部星级</option>
-            <option value="6" selected>6★</option>
-            <option value="5">5★</option>
-            <option value="4">4★</option>
-            <option value="3">3★</option>
-            <option value="2">2★</option>
-            <option value="1">1★</option>
-          </select>
-          <input id="opSearch" type="text" placeholder="搜索干员…" style="width:120px" oninput="renderOperbox()">
-        </span>
+        <input id="opSearch" type="text" placeholder="搜索干员…" style="width:140px" oninput="renderOperbox()">
       </h2>
       <div id="opSummary" class="muted" style="margin-bottom:8px">尚未同步</div>
       <div id="opTable" class="scroll"></div>
@@ -133,6 +130,27 @@
       <div id="depotGrid" class="depot-grid"></div>
     </section>
   </div>
+
+  <section>
+    <h2>
+      <span>培养计划 <span id="trainMode" class="badge">Box 候选</span></span>
+      <span class="row">
+        <button onclick="syncGamedata()">同步干员配方</button>
+        <span id="trainFilters"></span>
+      </span>
+    </h2>
+    <div id="trainSummary" class="muted" style="margin-bottom:8px">加载中…</div>
+    <div id="trainTable" class="scroll"></div>
+    <details style="margin-top:8px">
+      <summary>导入或编辑培养目标 JSON（支持作业站 / 自定义配方）</summary>
+      <div class="row" style="margin:8px 0">
+        <button onclick="resetTrainingTargets()">清空并恢复 Box 候选</button>
+        <button class="primary" onclick="saveTrainingTargets()">保存培养目标</button>
+        <span id="trainMsg" class="muted"></span>
+      </div>
+      <textarea id="trainEditor" placeholder='[{"name":"史尔特尔","target_elite":2,"target_level":1,"source":"copilot","reason":"活动主力","materials":[{"item_id":"4001","required":180000},{"item_id":"32001","required":1}]}]' style="width:100%;height:160px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace"></textarea>
+    </details>
+  </section>
 
   <section>
     <h2>
@@ -176,13 +194,16 @@ const ITEM_NAMES = {
   '3261':'医疗芯片','3262':'医疗芯片组','3263':'医疗双芯片',
   '3271':'辅助芯片','3272':'辅助芯片组','3273':'辅助双芯片',
   '3281':'特种芯片','3282':'特种芯片组','3283':'特种双芯片',
+  '32001':'芯片助剂',
   'mod_unlock_token':'模组数据块','mod_update_token_1':'数据增补条','mod_update_token_2':'数据增补仪',
 };
 const $ = (id) => document.getElementById(id);
 const acct = () => encodeURIComponent($('account').value.trim() || 'default');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : '从未同步';
-let lastOperbox = null, lastDepot = null, chatHistory = [];
+let lastOperbox = null, lastDepot = null, lastTraining = null, chatHistory = [];
+let opRarityFilter = '6';
+let trainFilter = 'all';
 
 function setStatus(text, cls) { const el = $('status'); el.textContent = text; el.className = 'badge ' + (cls || ''); }
 async function api(path, opts = {}) {
@@ -193,7 +214,13 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function itemLabel(id) { return ITEM_NAMES[id] ? `${ITEM_NAMES[id]}` : id; }
+let dynamicItemNames = {};
+function itemLabel(id) { return dynamicItemNames[id] || ITEM_NAMES[id] || id; }
+
+function setOpRarity(r) {
+  opRarityFilter = String(r);
+  renderOperbox();
+}
 
 function renderOperbox() {
   const d = lastOperbox;
@@ -202,17 +229,97 @@ function renderOperbox() {
     $('opTable').innerHTML = '';
     return;
   }
-  const pills = (d.by_rarity || []).map(r => `<span class="pill r${r.rarity}">${r.rarity}★ ${r.owned}/${r.total}</span>`).join('');
+  const allActive = opRarityFilter === 'all' ? ' active' : '';
+  const allPill = `<button type="button" class="pill filter-pill${allActive}" onclick="setOpRarity('all')">全部 ${d.owned_count}/${d.all_count}</button>`;
+  const pills = (d.by_rarity || []).map(r => {
+    const active = opRarityFilter === String(r.rarity) ? ' active' : '';
+    return `<button type="button" class="pill filter-pill r${r.rarity}${active}" onclick="setOpRarity('${r.rarity}')">${r.rarity}★ ${r.owned}/${r.total}</button>`;
+  }).join('');
   $('opSummary').innerHTML = `
-    <div style="margin-bottom:4px">已拥有 <b>${d.owned_count}/${d.all_count}</b> · 精二 <b>${d.elite2_count || 0}</b> · 1★未满潜：${d.has_unmaxed_1star ? '<b class="warn">是</b>' : '<b class="ok">否</b>'} · <span class="muted">${esc(fmtTime(d.synced_at_ms))}</span></div>
-    <div>${pills}</div>
+    <div style="margin-bottom:6px">已拥有 <b>${d.owned_count}/${d.all_count}</b> · 精二 <b>${d.elite2_count || 0}</b> · 1★未满潜：${d.has_unmaxed_1star ? '<b class="warn">是</b>' : '<b class="ok">否</b>'} · <span class="muted">${esc(fmtTime(d.synced_at_ms))}</span></div>
+    <div>${allPill}${pills}</div>
   `;
-  const rf = $('opRarity').value;
+  const rf = opRarityFilter;
   const q = $('opSearch').value.trim().toLowerCase();
   const list = (d.operators || []).filter(o => (rf === 'all' || String(o.rarity) === rf) && (!q || o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q)));
   $('opTable').innerHTML = list.length ? `<table><tr><th>干员</th><th>星级</th><th>练度</th><th>潜能</th></tr>${
     list.map(o => `<tr><td>${esc(o.name)}</td><td class="r${o.rarity}">${o.rarity}★</td><td>精${o.elite} Lv${o.level}</td><td>潜${o.potential}</td></tr>`).join('')
   }</table>` : '<div class="muted" style="padding:10px">无匹配干员</div>';
+}
+
+function setTrainFilter(f) {
+  trainFilter = f;
+  renderTraining();
+}
+
+function renderTraining() {
+  const t = lastTraining;
+  if (!t) return;
+  if (t.item_names) Object.assign(dynamicItemNames, t.item_names);
+  $('trainMode').textContent = t.mode === 'custom' ? '自定义 / 作业站' : 'Box 候选';
+  const sum = t.summary || {};
+  $('trainFilters').innerHTML = [
+    ['all', `全部 ${sum.total || 0}`],
+    ['ready', `可立即培养 ${sum.ready_count || 0}`],
+    ['materials_ready_need_level', `材料已齐待升级 ${sum.need_level_count || 0}`],
+    ['missing_materials', `缺材料 ${sum.missing_count || 0}`],
+    ['achieved', `已达成 ${sum.achieved_count || 0}`],
+  ].map(([k, label]) => `<button type="button" class="pill filter-pill${trainFilter === k ? ' active' : ''}" onclick="setTrainFilter('${k}')">${label}</button>`).join('');
+  const gdNote = t.gamedata_synced_at_ms
+    ? `官方配方已同步：${esc(fmtTime(t.gamedata_synced_at_ms))}（含职业双芯片、T4/T5 材料、龙门币及前置等级）`
+    : `<span class="warn">未同步官方配方，请点击右上角「同步干员配方」拉取 ArknightsGameData 精确精一/精二材料表。</span>`;
+  $('trainSummary').innerHTML = `可立即培养：<b class="ok">${sum.ready_count || 0}</b> · 材料已齐待升级：<b style="color:#4ea1ff">${sum.need_level_count || 0}</b> · 缺材料：<b class="warn">${sum.missing_count || 0}</b> · ${gdNote}`;
+  const list = (t.targets || []).filter(item => trainFilter === 'all' || item.status === trainFilter);
+  const badgeFor = (item) => {
+    if (item.status === 'ready') return '<span class="badge ok">✓ 可立即培养</span>';
+    if (item.status === 'materials_ready_need_level') return `<span class="badge" style="color:#4ea1ff">✓ 材料齐 · 需精${item.prereq_elite} Lv${item.prereq_level}</span>`;
+    if (item.status === 'missing_materials') return '<span class="badge warn">缺材料</span>';
+    if (item.status === 'achieved') return '<span class="badge">已达成</span>';
+    if (item.status === 'unowned') return '<span class="badge err">未拥有</span>';
+    return '<span class="badge">待同步配方</span>';
+  };
+  const srcLabel = (s) => s === 'copilot' ? '作业站' : (s === 'box_candidate' ? 'Box候选' : '手动');
+  $('trainTable').innerHTML = list.length ? `<table><tr><th>干员</th><th>状态</th><th>练度进度</th><th>来源</th><th>精确材料核对（有/需）</th></tr>${
+    list.map(item => {
+      const cls = item.status === 'ready' ? ' class="train-ready"' : (item.status === 'materials_ready_need_level' ? ' class="train-need-level"' : '');
+      const rCls = item.rarity ? ` class="r${item.rarity}"` : '';
+      const cur = item.owned ? `精${item.current_elite ?? '?'} Lv${item.current_level ?? '?'}` : '未拥有';
+      const mats = (item.materials || []).map(m => `<span class="mat-chip ${m.enough ? 'ok' : 'short'}" title="${esc(m.item_id)}${m.shortage > 0 ? ` · 缺 ${m.shortage.toLocaleString()}` : ''}">${esc(itemLabel(m.item_id))} ${m.have.toLocaleString()}/${m.required.toLocaleString()}</span>`).join('');
+      return `<tr${cls}><td${rCls}>${esc(item.name)}${item.rarity ? ` <span class="muted">${item.rarity}★</span>` : ''}</td><td>${badgeFor(item)}</td><td>${cur} → 精${item.target_elite} Lv${item.target_level}</td><td><span class="badge">${srcLabel(item.source)}</span></td><td style="white-space:normal">${mats || '<span class="muted">无配方</span>'}</td></tr>`;
+    }).join('')
+  }</table>` : '<div class="muted" style="padding:10px">当前筛选下无培养项</div>';
+}
+
+async function syncGamedata() {
+  setStatus('同步官方干员配方中…', 'warn');
+  try {
+    const r = await api('/api/gamedata/sync', { method: 'POST' });
+    setStatus(`已缓存 ${r.operator_count} 名干员配方`, 'ok');
+    refreshAll();
+  } catch (e) { setStatus('配方同步失败：' + e.message, 'err'); }
+}
+
+async function saveTrainingTargets() {
+  try {
+    const raw = $('trainEditor').value.trim() || '[]';
+    JSON.parse(raw);
+    const t = await api('/api/accounts/' + acct() + '/plans/training', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: raw });
+    lastTraining = t;
+    renderTraining();
+    $('trainMsg').textContent = '已保存并重新核算材料';
+    setStatus('培养目标已更新', 'ok');
+  } catch (e) { $('trainMsg').textContent = '保存失败：' + e.message; }
+}
+
+async function resetTrainingTargets() {
+  if (!confirm('确认清空自定义培养目标并恢复 Box 候选？')) return;
+  try {
+    const t = await api('/api/accounts/' + acct() + '/plans/training', { method: 'DELETE' });
+    lastTraining = t;
+    $('trainEditor').value = '';
+    renderTraining();
+    $('trainMsg').textContent = '已恢复 Box 候选';
+  } catch (e) { $('trainMsg').textContent = '恢复失败：' + e.message; }
 }
 
 function renderDepot() {
@@ -346,13 +453,14 @@ async function syncPenguin() {
 
 async function refreshAll() {
   try {
-    const [ov, depot, oper, notes, runs, farm] = await Promise.all([
+    const [ov, depot, oper, notes, runs, farm, training] = await Promise.all([
       api('/api/overview'),
       api('/api/accounts/' + acct() + '/depot'),
       api('/api/accounts/' + acct() + '/operbox'),
       api('/api/accounts/' + acct() + '/notifications'),
       api('/api/runs'),
       api('/api/accounts/' + acct() + '/plans/farm'),
+      api('/api/accounts/' + acct() + '/plans/training'),
       loadPlaybook(),
       loadConfig(),
     ]);
@@ -369,6 +477,7 @@ async function refreshAll() {
     `;
     lastOperbox = oper; renderOperbox();
     lastDepot = depot; renderDepot();
+    lastTraining = training; renderTraining();
     const items = notes.notifications || [];
     $('notifications').innerHTML = items.length ? `<table><tr><th>分类</th><th>内容</th><th>操作</th></tr>${
       items.map(n => `<tr><td>${esc(n.category)}</td><td>${esc(n.message)}</td><td>${n.acked ? '<span class="muted">已确认</span>' : `<button onclick="ackNote('${esc(n.dedupe_key)}')">确认</button>`}</td></tr>`).join('')
@@ -383,7 +492,7 @@ async function refreshAll() {
 
 refreshAll();
 const sse = new EventSource('/events');
-for (const kind of ['account.synced', 'run.updated', 'notification.updated', 'playbook.updated', 'penguin.synced', 'resync']) {
+for (const kind of ['account.synced', 'run.updated', 'notification.updated', 'playbook.updated', 'penguin.synced', 'training.updated', 'gamedata.synced', 'resync']) {
   sse.addEventListener(kind, () => refreshAll());
 }
 sse.addEventListener('connected', () => setStatus('实时推送中', 'ok'));
