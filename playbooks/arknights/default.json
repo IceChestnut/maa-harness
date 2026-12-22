@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "game": "arknights",
+  "name": "默认日常模板",
+  "daily": {
+    "startup": true,
+    "recruit": true,
+    "fight": true,
+    "infrast": true,
+    "mall": true,
+    "award": true,
+    "default_stage": "1-7",
+    "fallback_stage": "1-7",
+    "infrast_drones": "_NotUse",
+    "infrast_mode": 0,
+    "recruit_select": [4, 5],
+    "recruit_confirm": [3, 4, 5],
+    "recruit_times": 4,
+    "recruit_refresh": true
+  },
+  "recruit": {
+    "prefer_1star_for_potential": true
+  },
+  "farming": {
+    "event_stage": null,
+    "prefer_chips_off_event": true
+  },
+  "reminders": {
+    "shop_windows_hours": [48, 24, 6],
+    "notify_manual_stages": true,
+    "notify_operator_ready": true
+  },
+  "safety": {
+    "allow_stone": false,
+    "allow_sanity_potion": false
+  },
+  "notes": "公开默认模板：不包含个人账号信息。可按需修改 default_stage、event_stage、任务开关与提醒窗口。"
+}

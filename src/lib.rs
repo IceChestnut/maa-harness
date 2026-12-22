@@ -7,6 +7,7 @@ pub mod llm;
 pub mod matching;
 pub mod mcp_client;
 pub mod penguin;
+pub mod playbook;
 pub mod reserves;
 pub mod rules;
 pub mod server;

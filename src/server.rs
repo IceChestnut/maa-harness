@@ -9,7 +9,8 @@ use crate::{
     Result,
     callbacks::{DepotSnapshot, OperBoxSnapshot, parse_depot_events, parse_operbox_events},
     clock::{Clock, SystemClock},
-    mcp_client::{DEFAULT_MCP_URL, DailyOptions, McpClient, run_guarded_daily},
+    mcp_client::{DEFAULT_MCP_URL, DailyOptions, McpClient, run_guarded_daily_with_tasks},
+    playbook::Playbook,
     store::atomic_write,
 };
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,8 @@ pub struct AccountState {
     pub pending_drops: BTreeMap<String, u32>,
     pub operbox: Option<OperBoxSnapshot>,
     pub operbox_synced_at_ms: Option<u64>,
+    #[serde(default)]
+    pub playbook: Option<Playbook>,
     #[serde(default)]
     pub notifications: Vec<NotificationItem>,
 }
@@ -241,6 +244,7 @@ impl HarnessServer {
         method: &str,
         path: &str,
         headers: &[(String, String)],
+        body: &[u8],
     ) -> (u16, &'static str, Vec<u8>) {
         if !origin_allowed(headers) {
             return json_resp(403, json!({"error": "origin is not allowed"}));
@@ -266,7 +270,7 @@ impl HarnessServer {
                 if let Some(rest) = route.strip_prefix("/api/accounts/")
                     && let Some((account_id, sub)) = rest.split_once('/')
                 {
-                    return self.handle_account_route(method, account_id, sub);
+                    return self.handle_account_route(method, account_id, sub, body);
                 }
                 json_resp(404, json!({"error": "not found"}))
             }
@@ -278,6 +282,7 @@ impl HarnessServer {
         method: &str,
         account_id: &str,
         sub: &str,
+        body: &[u8],
     ) -> (u16, &'static str, Vec<u8>) {
         if account_id.trim().is_empty() {
             return json_resp(400, json!({"error": "invalid account_id"}));
@@ -329,6 +334,27 @@ impl HarnessServer {
                     json!({"account_id": account_id, "notifications": notes}),
                 )
             }
+            ("GET", "playbook") => {
+                let store = self.inner.store.lock().unwrap();
+                let custom = store
+                    .accounts
+                    .get(account_id)
+                    .and_then(|a| a.playbook.clone());
+                let is_default = custom.is_none();
+                let playbook = custom.unwrap_or_else(Playbook::default_template);
+                let preview = playbook.preview_daily_steps(None);
+                json_resp(
+                    200,
+                    json!({
+                        "account_id": account_id,
+                        "is_default": is_default,
+                        "preview_steps": preview,
+                        "playbook": playbook,
+                    }),
+                )
+            }
+            ("PUT", "playbook") => self.save_playbook(account_id, body),
+            ("DELETE", "playbook") => self.reset_playbook(account_id),
             ("POST", "sync/depot") => match self.sync_depot(account_id) {
                 Ok(val) => json_resp(200, val),
                 Err(err) => json_resp(502, json!({"error": err.to_string()})),
@@ -472,7 +498,79 @@ impl HarnessServer {
         Ok(payload)
     }
 
+    fn save_playbook(&self, account_id: &str, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        let playbook: Playbook = match serde_json::from_slice(body) {
+            Ok(pb) => pb,
+            Err(err) => {
+                return json_resp(400, json!({"error": format!("Playbook JSON 无效：{err}")}));
+            }
+        };
+        if let Err(err) = playbook.validate() {
+            return json_resp(400, json!({"error": err.to_string()}));
+        }
+        let preview = playbook.preview_daily_steps(None);
+        let mut store = self.inner.store.lock().unwrap();
+        let acct = store
+            .accounts
+            .entry(account_id.to_owned())
+            .or_insert_with(|| AccountState::new(account_id));
+        acct.playbook = Some(playbook.clone());
+        if let Err(err) = self.save_locked(&store) {
+            return json_resp(500, json!({"error": err.to_string()}));
+        }
+        drop(store);
+        self.publish_event(
+            "playbook.updated",
+            json!({"account_id": account_id, "preview_steps": preview}),
+        );
+        json_resp(
+            200,
+            json!({
+                "account_id": account_id,
+                "is_default": false,
+                "preview_steps": preview,
+                "playbook": playbook,
+            }),
+        )
+    }
+
+    fn reset_playbook(&self, account_id: &str) -> (u16, &'static str, Vec<u8>) {
+        let mut store = self.inner.store.lock().unwrap();
+        if let Some(acct) = store.accounts.get_mut(account_id) {
+            acct.playbook = None;
+            if let Err(err) = self.save_locked(&store) {
+                return json_resp(500, json!({"error": err.to_string()}));
+            }
+        }
+        drop(store);
+        let playbook = Playbook::default_template();
+        let preview = playbook.preview_daily_steps(None);
+        self.publish_event(
+            "playbook.updated",
+            json!({"account_id": account_id, "preview_steps": preview, "reset": true}),
+        );
+        json_resp(
+            200,
+            json!({
+                "account_id": account_id,
+                "is_default": true,
+                "preview_steps": preview,
+                "playbook": playbook,
+            }),
+        )
+    }
+
     fn run_daily(&self, account_id: &str) -> Result<Value> {
+        let playbook = self
+            .inner
+            .store
+            .lock()
+            .unwrap()
+            .accounts
+            .get(account_id)
+            .and_then(|a| a.playbook.clone())
+            .unwrap_or_else(Playbook::default_template);
+        let tasks = playbook.build_daily_tasks(None);
         let mut client = McpClient::new(
             self.inner.config.mcp_url.clone(),
             self.inner.config.mcp_token.clone(),
@@ -481,7 +579,7 @@ impl HarnessServer {
             device_id: self.inner.config.device_id.clone(),
             ..Default::default()
         };
-        let report = run_guarded_daily(&mut client, &opts)?;
+        let report = run_guarded_daily_with_tasks(&mut client, &opts, tasks)?;
         let now = SystemClock.now_ms();
         let record = RunRecord {
             account_id: account_id.to_owned(),
@@ -659,15 +757,15 @@ fn handle_conn(mut stream: TcpStream, server: &HarnessServer) -> io::Result<()> 
             );
         }
     }
-    let Some((method, path, headers)) = read_request_head(&mut stream)? else {
+    let Some((method, path, headers, body)) = read_request(&mut stream)? else {
         return Ok(());
     };
     let (route, _) = path.split_once('?').unwrap_or((path.as_str(), ""));
     if method == "GET" && route == "/events" {
         return handle_sse(&mut stream, server, &headers);
     }
-    let (status, content_type, body) = server.handle(&method, &path, &headers);
-    write_http(&mut stream, status, content_type, &body)
+    let (status, content_type, resp_body) = server.handle(&method, &path, &headers, &body);
+    write_http(&mut stream, status, content_type, &resp_body)
 }
 
 fn handle_sse(
@@ -734,9 +832,9 @@ fn write_sse(stream: &mut TcpStream, id: Option<u64>, event: &str, data: &Value)
     stream.flush()
 }
 
-type RequestHead = (String, String, Vec<(String, String)>);
+type ParsedRequest = (String, String, Vec<(String, String)>, Vec<u8>);
 
-fn read_request_head(stream: &mut TcpStream) -> io::Result<Option<RequestHead>> {
+fn read_request(stream: &mut TcpStream) -> io::Result<Option<ParsedRequest>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let end = loop {
@@ -755,7 +853,7 @@ fn read_request_head(stream: &mut TcpStream) -> io::Result<Option<RequestHead>> 
             ));
         }
     };
-    let text = String::from_utf8_lossy(&buf[..end]);
+    let text = String::from_utf8_lossy(&buf[..end]).to_string();
     let mut lines = text.split("\r\n");
     let first = lines.next().unwrap_or("");
     let mut parts = first.split_whitespace();
@@ -767,7 +865,20 @@ fn read_request_head(stream: &mut TcpStream) -> io::Result<Option<RequestHead>> 
             headers.push((k.trim().to_owned(), v.trim().to_owned()));
         }
     }
-    Ok(Some((method, path, headers)))
+    let content_length = header(&headers, "content-length")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(1024 * 1024);
+    let body_start = end + 4;
+    while buf.len() < body_start + content_length {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body = buf[body_start..(body_start + content_length).min(buf.len())].to_vec();
+    Ok(Some((method, path, headers, body)))
 }
 
 fn write_http(

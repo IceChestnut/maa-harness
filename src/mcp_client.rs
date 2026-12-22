@@ -273,6 +273,16 @@ pub fn default_daily_tasks() -> Value {
 /// Execute the daily task chain against `maa-mcp` with live `stall::detect_stall`
 /// monitoring and automatic job cancellation on silent loops.
 pub fn run_guarded_daily(client: &mut McpClient, options: &DailyOptions) -> Result<DailyReport> {
+    run_guarded_daily_with_tasks(client, options, default_daily_tasks())
+}
+
+/// Execute an explicit task chain (typically compiled from a `Playbook`) with
+/// live `stall::detect_stall` monitoring and automatic cancellation on stalls.
+pub fn run_guarded_daily_with_tasks(
+    client: &mut McpClient,
+    options: &DailyOptions,
+    tasks: Value,
+) -> Result<DailyReport> {
     client.initialize()?;
     if options.start_game {
         client.start_game(&options.device_id)?;
@@ -286,7 +296,7 @@ pub fn run_guarded_daily(client: &mut McpClient, options: &DailyOptions) -> Resu
             .unwrap_or(0);
         format!("maa-harness-daily-{secs}")
     });
-    let submitted = client.submit_job(&options.device_id, &key, default_daily_tasks())?;
+    let submitted = client.submit_job(&options.device_id, &key, tasks)?;
     let job_id = submitted
         .get("job_id")
         .and_then(Value::as_str)
