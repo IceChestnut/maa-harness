@@ -64,7 +64,7 @@ impl Report {
     }
 }
 
-#[derive(Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub enum Evidence {
     #[serde(rename = "candidate_3star")]
     Candidate,

@@ -5,6 +5,7 @@ pub mod clock;
 pub mod copilot;
 pub mod llm;
 pub mod matching;
+pub mod mcp_client;
 pub mod penguin;
 pub mod reserves;
 pub mod rules;

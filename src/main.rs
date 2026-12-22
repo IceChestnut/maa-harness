@@ -1,4 +1,5 @@
 mod box_report;
+mod daily;
 mod evaluate;
 mod farm_report;
 mod next_wake;
@@ -20,6 +21,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 const HELP: &str = "MAA Harness · 离线演练
   maa-harness tui
+  maa-harness daily [--url URL] [--device ID] [--token TOKEN] [--no-start] [--max-stall N] [--poll-secs N] [--json]
   maa-harness next-wake [FILE] [--json]
   maa-harness evaluate [FILE] [--days 1..30] [--json]
   maa-harness simulate [FILE] [--days N] [--plan] [--json]
@@ -45,6 +47,7 @@ fn dispatch() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1).peekable();
     let single = args.len() == 1;
     match args.peek().map(String::as_str) {
+        Some("daily") => return daily::run(args.skip(1)),
         Some("evaluate") => return evaluate::run(args.skip(1)),
         Some("next-wake") => return next_wake::run(args.skip(1)),
         Some("simulate") => return replay::run(args.skip(1)),
